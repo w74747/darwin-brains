@@ -12,7 +12,7 @@ Brain Lab: evolve neural-network trading brains (no monkey test).
 Requires: numpy, pandas   (pip install numpy pandas)
 Simulation only. Not financial advice.
 """
-import argparse, json, os, sys, time, urllib.request
+import argparse, json, os, sys, threading, time, urllib.parse, urllib.request
 from datetime import datetime, timezone
 
 import numpy as np
@@ -34,6 +34,73 @@ TEST_START = (NOW - pd.DateOffset(months=TEST_MONTHS)).strftime("%Y-%m-%d")
 TRAIN_END = TEST_START                                # evolution + held-out months: 2020 -> 6 months ago
 FEE = 0.001                                           # 0.1% per side
 HIDDEN = (16, 8)
+
+
+# ---------------------------------------------------------------- telegram
+# Set TELEGRAM_BOT_TOKEN (Railway variable, never in the code). Then send /start to the bot:
+# the first chat that does becomes the owner (or set TELEGRAM_CHAT_ID yourself). Commands: /status
+TG_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+STATUS = {"text": "بدأ التشغيل"}
+
+
+def _owner_file():
+    return os.path.join(REPORTS, "telegram_owner.json")
+
+
+def tg_owner():
+    if os.environ.get("TELEGRAM_CHAT_ID"):
+        return os.environ["TELEGRAM_CHAT_ID"]
+    try:
+        return json.load(open(_owner_file()))["chat_id"]
+    except Exception:
+        return None
+
+
+def _tg_call(method, params, timeout=15):
+    url = f"https://api.telegram.org/bot{TG_TOKEN}/{method}"
+    data = urllib.parse.urlencode(params).encode()
+    with urllib.request.urlopen(url, data=data, timeout=timeout) as r:
+        return json.loads(r.read())
+
+
+def tg(text, status=True):
+    """send a message to the owner (silently skipped if Telegram is not set up)"""
+    if status:
+        STATUS["text"] = text
+    if not TG_TOKEN or not tg_owner():
+        return
+    try:
+        _tg_call("sendMessage", {"chat_id": tg_owner(), "text": text[:4000]})
+    except Exception as e:
+        print("telegram error:", e)
+
+
+def _tg_poll():
+    offset = 0
+    while True:
+        try:
+            res = _tg_call("getUpdates", {"offset": offset, "timeout": 50}, timeout=60)
+            for u in res.get("result", []):
+                offset = u["update_id"] + 1
+                m = u.get("message") or {}
+                chat, text = str(m.get("chat", {}).get("id", "")), (m.get("text") or "").strip()
+                if not chat:
+                    continue
+                if tg_owner() is None and text.startswith("/start"):
+                    os.makedirs(REPORTS, exist_ok=True)
+                    json.dump({"chat_id": chat}, open(_owner_file(), "w"))
+                    tg("🧬 أهلًا! صرت مالك darwin-brains.\nبوصلك كل جديد: الأجيال، الموت، الاختبار، والتداول الورقي.\nاكتب /status في أي وقت.", status=False)
+                elif chat == str(tg_owner()):
+                    tg("📍 " + STATUS["text"], status=False)
+        except Exception as e:
+            print("telegram poll error:", e)
+            time.sleep(10)
+
+
+def tg_start():
+    if TG_TOKEN:
+        threading.Thread(target=_tg_poll, daemon=True).start()
+        print("telegram: on" + ("" if tg_owner() else "  (send /start to the bot to claim it)"))
 
 
 # ---------------------------------------------------------------- data
@@ -218,6 +285,10 @@ def evolve_run(sets, run, gens, pop, patience, rng, log):
         if vfit[j] > best["val"]:
             best = dict(val=float(vfit[j]), g=top[j].copy(), gen=gen)
         log.write(f"{run},{gen},{n_alive},{n_dead},{fit[0]:.6f},{vfit.max():.6f},{best['val']:.6f},{sigma:.4f}\n"); log.flush()
+        STATUS["text"] = (f"🧬 جولة {run} · الجيل {gen}\nعايش {n_alive} · مات {n_dead} (المجموع {total_dead})\n"
+                          f"أفضل أداء على الشهور المحجوزة: {best['val']*100:+.3f}% يوميًا")
+        if gen % 250 == 0:
+            tg(STATUS["text"])
         if gen % 25 == 0 or gen == 1:
             print(f"run {run} gen {gen:4d}  alive {n_alive:3d}  died {n_dead:3d} (total {total_dead})  "
                   f"best train {fit[0]*100:+.3f}%/day  best held-out {best['val']*100:+.3f}% (gen {best['gen']})", flush=True)
@@ -252,6 +323,7 @@ def evolve_run(sets, run, gens, pop, patience, rng, log):
             kids.append(child)
         G = np.concatenate([keep, np.array(kids, np.float32)]).astype(np.float32)
     print(f"run {run}: {total_dead} brains died in total")
+    tg(f"🏁 انتهت الجولة {run} عند الجيل {gen}\n☠️ مات {total_dead} عقل\n🏆 أفضل عقل من الجيل {best['gen']}: {best['val']*100:+.3f}% يوميًا على الشهور المحجوزة")
     return best
 
 
@@ -305,6 +377,9 @@ def cmd_test(a):
     lines.append(f"profitable on {wins}/{len(finals)} coins  ->  {'PASSED' if passed else 'FAILED (this brain dies)'}")
     out = "\n".join(lines)
     print(out)
+    tg(("✅ نجح العقل في الاختبار النهائي!" if passed else "💀 العقل فشل في الاختبار النهائي ومات.")
+       + f"\nآخر {TEST_MONTHS} شهور: متوسط 1,000$ ← {np.mean(finals):,.2f}$ (الاحتفاظ: {np.mean(holds):,.2f}$)"
+       + f"\nربح في {wins} من {len(finals)} عملة")
     open(f"{REPORTS}/test_last_{TEST_MONTHS}m.txt", "w").write(out + "\n")
     return passed
 
@@ -328,6 +403,8 @@ def cmd_paper(a):
             if st is None:
                 st = dict(cash=1000.0, coin=0.0, start_price=price, trades=0)
             holding = st["coin"] > 0
+            if (want == 1) != holding:
+                tg(f"{'🟢 شراء' if want == 1 else '🔴 بيع'} {a.symbol[:-4]} على {price:,.2f}$", status=False)
             if want == 1 and not holding:
                 st["coin"], st["cash"] = st["cash"] * (1 - FEE) / price, 0.0; st["trades"] += 1
             elif want == 0 and holding:
@@ -337,6 +414,11 @@ def cmd_paper(a):
             line = (f"{datetime.now():%Y-%m-%d %H:%M}  bot ${eq:,.2f} ({(eq/1000-1)*100:+.2f}%)  "
                     f"{a.symbol[:-4]} hold ${hold:,.2f}  trades {st['trades']}")
             print(line)
+            STATUS["text"] = "📈 تداول ورقي\n" + line
+            day = datetime.now().strftime("%Y-%m-%d")
+            if st.get("last_report") != day and datetime.now().hour >= 20:
+                st["last_report"] = day
+                tg(f"📊 تقرير اليوم\nالبوت: {eq:,.2f}$ ({(eq/1000-1)*100:+.2f}%)\nالاحتفاظ بـ{a.symbol[:-4]}: {hold:,.2f}$\nالصفقات: {st['trades']}")
             open(f"{REPORTS}/paper5m.out", "a").write(line + "\n")
             json.dump(st, open(state_f, "w"))
         except Exception as e:
@@ -352,15 +434,19 @@ def cmd_auto(a):
     while True:
         attempt += 1
         print(f"\n========== attempt {attempt} ==========", flush=True)
+        tg(f"🌱 المحاولة {attempt}: ولادة {a.pop} عقل جديد × {a.runs} جولات")
         cmd_download(a)
         a.seed, a.final = attempt, False
         cmd_evolve(a)
         if cmd_test(a):
             a.final = True
+            tg("🔁 يتعلم الحين من جديد على كل البيانات لين اليوم، وبعدها يبدأ التداول الورقي")
             cmd_evolve(a)
+            tg("🚀 بدأ التداول الورقي بـ 1,000$ وهمية، يقرا السوق كل 5 دقايق")
             return cmd_paper(a)
         if attempt % a.attempts == 0:
             print(f"{a.attempts} attempts failed. waiting 24h for new market data ...", flush=True)
+            tg(f"😴 فشلت {a.attempts} محاولات. بيرتاح 24 ساعة وبعدها يحاول مع بيانات جديدة")
             time.sleep(24 * 3600)
 
 
@@ -386,4 +472,5 @@ if __name__ == "__main__":
         pp.add_argument("--symbol", default="BTCUSDT")
         pp.add_argument("--every", type=int, default=5)
     a = ap.parse_args()
+    tg_start()
     {"download": cmd_download, "evolve": cmd_evolve, "test": cmd_test, "paper": cmd_paper, "auto": cmd_auto}[a.cmd](a)
