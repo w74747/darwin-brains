@@ -214,9 +214,10 @@ def think(G, X):
     h = X[None]                                         # (1,T,F)
     layers = unpack(G)
     for j, (W, b) in enumerate(layers):
-        h = np.matmul(h, W) + b[:, None]
+        h = np.matmul(h, W)                              # in-place ops keep memory low on small servers
+        h += b[:, None]
         if j < len(layers) - 1:
-            h = np.tanh(h)
+            np.tanh(h, out=h)
     return (h[..., 0] > 0).astype(np.float32)
 
 
