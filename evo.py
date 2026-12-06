@@ -2,17 +2,24 @@
 """
 Brain Lab: evolve neural-network trading brains (no monkey test).
 
-  python evo.py download            # hourly candles from Binance (public, no API key)
+  python evo.py download            # candles from Binance (public, no API key), INTERVAL env: 5m (default), 1m, 15m, 1h
   python evo.py evolve              # 3 runs x 100 brains, up to 4000 generations
   python evo.py test                # final exam: best brain on the last 6 months, $1,000 start
   python evo.py evolve --final      # only if the exam passed: re-evolve on ALL data 2020 -> today
   python evo.py paper               # live paper trading with fake $1,000, checks every 5 min
-  python evo.py auto                # all of the above, non-stop (what Railway runs)
+  python evo.py auto                # all of the above, non-stop on one machine
+  python evo.py pod                 # one GPU session on RunPod: budget check -> evolve -> exam -> deliver brain
 
-Requires: numpy, pandas   (pip install numpy pandas)
+Requires: numpy, pandas   (pip install numpy pandas). Optional: torch (GPU evolution, used automatically)
 Simulation only. Not financial advice.
 """
-import argparse, json, os, sys, threading, time, urllib.parse, urllib.request
+import argparse, io, json, math, os, sys, threading, time, urllib.parse, urllib.request, zipfile
+
+# one math thread per process: many threads fighting over tiny matrices made Railway ~30x slower.
+# Speed comes from evaluating coins in parallel processes instead (see score()).
+for _v in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
+    os.environ.setdefault(_v, "1")
+import multiprocessing as mp
 from datetime import datetime, timezone
 
 import numpy as np
@@ -23,6 +30,15 @@ DATA = os.path.join(STATE, "data")
 BRAINS = os.path.join(STATE, "brains")
 REPORTS = os.path.join(STATE, "reports")
 API = "https://data-api.binance.vision/api/v3/klines"   # public market-data mirror of api.binance.com
+BULK = "https://data.binance.vision/data/spot/monthly/klines"   # monthly zip archives (fast for small candles)
+CODE = os.path.dirname(os.path.abspath(__file__))        # the repo: delivered brains + cost ledger live here
+
+# candle size: 5m for fast scalping (default). Feature windows are counted in candles, not hours.
+INTERVAL = os.environ.get("INTERVAL", "5m")
+BAR_MIN = {"1m": 1, "3m": 3, "5m": 5, "15m": 15, "30m": 30, "1h": 60}[INTERVAL]
+BAR_MS = BAR_MIN * 60_000
+BARS_PER_DAY = 1440 // BAR_MIN
+BAR_VOL = 0.01 * math.sqrt(BAR_MIN / 60)                  # typical move of one candle (1% per hour)
 
 COINS = ["BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT", "ADAUSDT",
          "DOGEUSDT", "LTCUSDT", "LINKUSDT", "AVAXUSDT", "DOTUSDT", "TRXUSDT"]
@@ -32,7 +48,8 @@ NOW = datetime.now(timezone.utc)
 TEST_END = (NOW + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
 TEST_START = (NOW - pd.DateOffset(months=TEST_MONTHS)).strftime("%Y-%m-%d")
 TRAIN_END = TEST_START                                # evolution + held-out months: 2020 -> 6 months ago
-FEE = 0.001                                           # 0.1% per side
+FEE = float(os.environ.get("FEE", "0.001"))          # per side: 0.001 = Binance spot 0.1%
+RENT = float(os.environ.get("RENT", "0"))             # $ of compute each brain must earn back on $1,000
 HIDDEN = (16, 8)
 
 
@@ -89,9 +106,13 @@ def _tg_poll():
                 if tg_owner() is None and text.startswith("/start"):
                     os.makedirs(REPORTS, exist_ok=True)
                     json.dump({"chat_id": chat}, open(_owner_file(), "w"))
-                    tg("🧬 أهلًا! صرت مالك darwin-brains.\nبوصلك كل جديد: الأجيال، الموت، الاختبار، والتداول الورقي.\nاكتب /status في أي وقت.", status=False)
+                    tg("🧬 أهلًا! صرت مالك darwin-brains.\nبوصلك كل جديد: الأجيال، الموت، الاختبار، والتداول الورقي.\n"
+                       f"اكتب /status في أي وقت.\nمعرّف محادثتك (تحتاجه في RunPod): {chat}", status=False)
                 elif chat == str(tg_owner()):
-                    tg("📍 " + STATUS["text"], status=False)
+                    if text.startswith("/id"):
+                        tg(f"معرّف محادثتك: {chat}", status=False)
+                    else:
+                        tg("📍 " + STATUS["text"], status=False)
         except Exception as e:
             print("telegram poll error:", e)
             time.sleep(10)
@@ -111,7 +132,7 @@ def ms(d):
 def fetch_klines(symbol, start_ms, end_ms=None, limit=1000):
     rows, cur = [], start_ms
     while True:
-        url = f"{API}?symbol={symbol}&interval=1h&startTime={cur}&limit={limit}"
+        url = f"{API}?symbol={symbol}&interval={INTERVAL}&startTime={cur}&limit={limit}"
         if end_ms:
             url += f"&endTime={end_ms}"
         with urllib.request.urlopen(url, timeout=30) as r:
@@ -119,7 +140,7 @@ def fetch_klines(symbol, start_ms, end_ms=None, limit=1000):
         if not batch:
             break
         rows += batch
-        cur = batch[-1][0] + 3600_000
+        cur = batch[-1][0] + BAR_MS
         if len(batch) < limit or (end_ms and cur >= end_ms):
             break
         time.sleep(0.15)
@@ -130,35 +151,67 @@ def fetch_klines(symbol, start_ms, end_ms=None, limit=1000):
     return df
 
 
+def data_path(symbol):
+    return f"{DATA}/{symbol}.csv" if INTERVAL == "1h" else f"{DATA}/{symbol}_{INTERVAL}.csv"
+
+
+def parse_bulk(raw):
+    """one monthly zip from data.binance.vision -> DataFrame (t, o, h, l, c, v, ct) in ms"""
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+        txt = z.read(z.namelist()[0]).decode()
+    rows = [r.split(",")[:7] for r in txt.strip().splitlines()]
+    if rows and not rows[0][0].isdigit():               # some archives have a header row
+        rows = rows[1:]
+    df = pd.DataFrame(rows, columns=["t", "o", "h", "l", "c", "v", "ct"]).astype(float)
+    for k in ("t", "ct"):                               # archives from 2025 use microseconds
+        df[k] = np.where(df[k] > 1e14, df[k] // 1000, df[k]).astype("int64")
+    return df
+
+
+def fetch_bulk(symbol, start_ms):
+    """all full months from start_ms to last month, as zips (much faster than the API for 5m/1m)"""
+    parts = []
+    m = pd.Timestamp(start_ms, unit="ms").to_period("M")
+    last = (pd.Timestamp(NOW.replace(tzinfo=None)) - pd.DateOffset(months=1)).to_period("M")
+    while m <= last:
+        url = f"{BULK}/{symbol}/{INTERVAL}/{symbol}-{INTERVAL}-{m}.zip"
+        try:
+            with urllib.request.urlopen(url, timeout=60) as r:
+                parts.append(parse_bulk(r.read()))
+        except urllib.error.HTTPError as e:
+            if e.code != 404:                           # 404 = coin not listed yet that month
+                raise
+        m += 1
+    return pd.concat(parts) if parts else pd.DataFrame(columns=["t", "o", "h", "l", "c", "v", "ct"])
+
+
 def cmd_download(a):
     os.makedirs(DATA, exist_ok=True)
     for s in a.coins:
-        path = f"{DATA}/{s}.csv"
-        print(f"downloading {s} ...", end=" ", flush=True)
-        if os.path.exists(path):                          # refresh: keep old candles, fetch only new ones
-            old = pd.read_csv(path)
-            try:
-                new = fetch_klines(s, int(old.t.iloc[-1]) + 3600_000, ms(TEST_END))
-                df = pd.concat([old, new]).drop_duplicates("t").sort_values("t")
-                df = df[df.ct < time.time() * 1000]
-                df.to_csv(path, index=False)
-                print(f"{len(df)} candles (+{len(new)})")
-            except Exception as e:
-                print("refresh failed:", e)
-            continue
+        path = data_path(s)
+        print(f"downloading {s} {INTERVAL} ...", end=" ", flush=True)
         try:
-            df = fetch_klines(s, ms(TRAIN_START), ms(TEST_END))
+            if os.path.exists(path):                    # refresh: keep old candles, fetch only new ones
+                old = pd.read_csv(path)
+                start = int(old.t.iloc[-1]) + BAR_MS
+            else:
+                old, start = None, ms(TRAIN_START)
+            bulk = fetch_bulk(s, start) if (NOW.timestamp() * 1000 - start) > 40 * 86400_000 else None
+            if bulk is not None and len(bulk):
+                start = int(bulk.t.iloc[-1]) + BAR_MS
+            new = fetch_klines(s, start, ms(TEST_END))
+            df = pd.concat([x for x in (old, bulk, new) if x is not None and len(x)])
+            df = df.drop_duplicates("t").sort_values("t")
+            df = df[df.ct < time.time() * 1000]
+            df.to_csv(path, index=False)
+            print(f"{len(df)} candles")
         except Exception as e:
             print("failed:", e)
-            continue
-        df = df[df.ct < time.time() * 1000]
-        df.to_csv(path, index=False)
-        print(f"{len(df)} candles")
 
 
 def load(symbol, start, end):
-    df = pd.read_csv(f"{DATA}/{symbol}.csv")
-    return df[(df.t >= ms(start) - 200 * 3600_000) & (df.t < ms(end))].reset_index(drop=True)
+    df = pd.read_csv(data_path(symbol))
+    return df[(df.t >= ms(start) - 200 * BAR_MS) & (df.t < ms(end))].reset_index(drop=True)
 
 
 # ---------------------------------------------------------------- features
@@ -167,14 +220,14 @@ def features(df):
     lr = np.log(c).diff()
     f = pd.DataFrame(index=df.index)
     for k in (1, 4, 12, 24, 72):
-        f[f"r{k}"] = np.log(c / c.shift(k)) / (0.01 * np.sqrt(k))
+        f[f"r{k}"] = np.log(c / c.shift(k)) / (BAR_VOL * np.sqrt(k))
     d = c.diff()
     up = d.clip(lower=0).ewm(alpha=1 / 14).mean()
     dn = (-d.clip(upper=0)).ewm(alpha=1 / 14).mean()
     f["rsi"] = (100 - 100 / (1 + up / dn.replace(0, 1e-12)) - 50) / 25
-    f["ema"] = (c.ewm(span=9).mean() / c.ewm(span=21).mean() - 1) / 0.01
-    f["sma100"] = (c / c.rolling(100).mean() - 1) / 0.05
-    f["vol"] = lr.rolling(24).std() / 0.01 - 1
+    f["ema"] = (c.ewm(span=9).mean() / c.ewm(span=21).mean() - 1) / BAR_VOL
+    f["sma100"] = (c / c.rolling(100).mean() - 1) / (5 * BAR_VOL)
+    f["vol"] = lr.rolling(24).std() / BAR_VOL - 1
     lv = np.log(v)
     f["volz"] = (lv - lv.rolling(72).mean()) / lv.rolling(72).std().replace(0, 1)
     hr = (df.t // 3600_000) % 24
@@ -232,7 +285,7 @@ def prep_train(coins, final=False):
     sets = []
     end = TEST_END if final else TRAIN_END
     for s in coins:
-        if not os.path.exists(f"{DATA}/{s}.csv"):
+        if not os.path.exists(data_path(s)):
             continue
         df = load(s, TRAIN_START, end)
         X, nxt, ok = features(df)
@@ -245,17 +298,105 @@ def prep_train(coins, final=False):
     return sets
 
 
+def _coin_score(d, G, key):
+    """daily mean log-return and max drawdown of every brain on one coin"""
+    # brains are evaluated in small batches so memory stays low
+    p = np.concatenate([pnl_bars(think(G[i:i + 25], d["X"]), d["nxt"])[:, d[key]]
+                        for i in range(0, len(G), 25)])
+    eq = np.cumsum(p, 1)
+    dd = 1 - np.exp((eq - np.maximum.accumulate(np.maximum(eq, 0), 1)).min(1))
+    return p.sum(1) / (p.shape[1] / BARS_PER_DAY), dd
+
+
+# ---- GPU backend (PyTorch). Used automatically when a CUDA GPU is present (RunPod), or BACKEND=torch.
+_TORCH = None
+
+
+def torch_backend():
+    global _TORCH
+    if _TORCH is None:
+        _TORCH = False
+        want = os.environ.get("BACKEND", "auto")
+        if want in ("auto", "torch"):
+            try:
+                import torch
+                if want == "torch" or torch.cuda.is_available():
+                    dev = "cuda" if torch.cuda.is_available() else "cpu"
+                    _TORCH = (torch, dev)
+                    print(f"backend: torch on {dev}"
+                          + (f" ({torch.cuda.get_device_name(0)})" if dev == "cuda" else ""), flush=True)
+            except ImportError:
+                pass
+    return _TORCH
+
+
+def _coin_score_torch(d, G, key):
+    torch, dev = _TORCH
+    if "_t" not in d:                                   # data goes to the GPU once
+        d["_t"] = dict(X=torch.as_tensor(d["X"], device=dev), nxt=torch.as_tensor(d["nxt"], device=dev),
+                       tr=torch.as_tensor(d["tr"], device=dev), va=torch.as_tensor(d["va"], device=dev))
+    t = d["_t"]
+    X, nxt, m = t["X"], t["nxt"], t[key]
+    T = X.shape[0]
+    chunk = max(1, int(3e8 // (T * HIDDEN[0])))          # brains per batch, sized to fit GPU memory
+    Gt = torch.as_tensor(G, device=dev)
+    fee = math.log1p(-FEE)
+    pers, dds = [], []
+    with torch.no_grad():
+        for i in range(0, len(G), chunk):
+            layers = unpack(Gt[i:i + chunk])
+            h = X[None]
+            for j, (W, b) in enumerate(layers):
+                h = torch.matmul(h, W) + b[:, None]
+                if j < len(layers) - 1:
+                    h = torch.tanh(h)
+            pos = (h[..., 0] > 0).float()
+            chg = torch.abs(torch.diff(pos, dim=1, prepend=torch.zeros_like(pos[:, :1])))
+            p = (torch.log1p(pos * nxt) + chg * fee)[:, m].double()
+            eq = torch.cumsum(p, 1)
+            peak = torch.cummax(torch.clamp(eq, min=0), 1).values
+            dds.append((1 - torch.exp((eq - peak).min(1).values)).cpu().numpy())
+            pers.append((p.sum(1) / (p.shape[1] / BARS_PER_DAY)).cpu().numpy())
+    return np.concatenate(pers), np.concatenate(dds)
+
+
+_SETS, _POOL = None, None
+
+
+def _worker(args):
+    i, G, key = args
+    return _coin_score(_SETS[i], G, key)
+
+
+def start_pool(sets):
+    """one process per coin (up to the CPU count); workers inherit the data via fork"""
+    global _SETS, _POOL
+    _SETS = sets
+    if torch_backend():                                 # the GPU does the parallel work
+        return
+    n = min(len(sets), int(os.environ.get("WORKERS", os.cpu_count() or 1)))
+    if n > 1 and "fork" in mp.get_all_start_methods():
+        _POOL = mp.get_context("fork").Pool(n)
+        print(f"parallel: {n} worker processes", flush=True)
+
+
+def stop_pool():
+    global _SETS, _POOL
+    if _POOL:
+        _POOL.close(); _POOL.join()
+    _SETS, _POOL = None, None
+
+
 def score(G, sets, key):
     """per coin: daily mean log-return and max drawdown -> robust score: mean - std across coins"""
-    per, dds = [], []
-    for d in sets:
-        # brains are evaluated in small batches so memory stays ~300MB even with 12 coins
-        p = np.concatenate([pnl_bars(think(G[i:i + 25], d["X"]), d["nxt"])[:, d[key]]
-                            for i in range(0, len(G), 25)])
-        per.append(p.sum(1) / (p.shape[1] / 24))
-        eq = np.cumsum(p, 1)
-        dds.append(1 - np.exp((eq - np.maximum.accumulate(np.maximum(eq, 0), 1)).min(1)))
-    per, dds = np.stack(per, 1), np.stack(dds, 1)        # (P, coins)
+    if torch_backend():
+        res = [_coin_score_torch(d, G, key) for d in sets]
+    elif _POOL is not None and sets is _SETS:
+        res = _POOL.map(_worker, [(i, G, key) for i in range(len(sets))])
+    else:
+        res = [_coin_score(d, G, key) for d in sets]
+    per = np.stack([r[0] for r in res], 1)               # (P, coins)
+    dds = np.stack([r[1] for r in res], 1)
     return per.mean(1) - per.std(1), per, dds.max(1)
 
 
@@ -266,15 +407,25 @@ def score(G, sets, key):
 MAX_DD = 0.35
 
 
+def rent_per_day(sets):
+    """the compute bill spread over the training days: a brain must earn this on top of fees to live"""
+    if RENT <= 0:
+        return 0.0
+    days = np.mean([d["tr"].sum() / BARS_PER_DAY for d in sets])
+    return math.log1p(RENT / 1000) / days
+
+
 def evolve_run(sets, run, gens, pop, patience, rng, log):
     n = genome_size()
+    rent = rent_per_day(sets)
     G = rng.normal(0, 0.5, (pop, n)).astype(np.float32)
     sigma, lesson, lr = 0.1, np.zeros(n, np.float32), 0.5
     best = dict(val=-np.inf, g=None, gen=0)
     best_train, total_dead = -np.inf, 0
+    t_gen = time.time()
     for gen in range(1, gens + 1):
         fit, per, dd = score(G, sets, "tr")
-        alive = (per.mean(1) > 0) & (dd < MAX_DD)        # survival rule
+        alive = (per.mean(1) > rent) & (dd < MAX_DD)     # survival rule: beat fees AND pay the rent
         order = np.argsort(-fit)
         G, fit, alive = G[order], fit[order], alive[order]
         n_alive = int(alive.sum())
@@ -294,7 +445,9 @@ def evolve_run(sets, run, gens, pop, patience, rng, log):
             tg(STATUS["text"])
         if gen % 25 == 0 or gen == 1:
             print(f"run {run} gen {gen:4d}  alive {n_alive:3d}  died {n_dead:3d} (total {total_dead})  "
-                  f"best train {fit[0]*100:+.3f}%/day  best held-out {best['val']*100:+.3f}% (gen {best['gen']})", flush=True)
+                  f"best train {fit[0]*100:+.3f}%/day  best held-out {best['val']*100:+.3f}% (gen {best['gen']})  "
+                  f"[{(time.time() - t_gen) / (1 if gen == 1 else 25):.1f}s/gen]", flush=True)
+            t_gen = time.time()
         if gen - best["gen"] >= patience:
             print(f"run {run}: no held-out improvement for {patience} generations, stopping at gen {gen}")
             break
@@ -337,16 +490,19 @@ def cmd_evolve(a):
     sets = prep_train(a.coins, a.final)
     if a.final:
         print("FINAL mode: evolving on ALL data 2020 -> today (no final exam possible). Saved as brains/final.npy")
-    print(f"Evolution: {a.runs} runs x {a.pop} brains, survival rule: lose money or drawdown >{MAX_DD:.0%} = death, "
-          f"{len(sets)} coins, genome {genome_size()} weights")
+    print(f"Evolution: {a.runs} runs x {a.pop} brains, {INTERVAL} candles, fee {FEE:.3%}/side, "
+          f"survival rule: earn less than rent ${RENT:g} or drawdown >{MAX_DD:.0%} = death, "
+          f"{len(sets)} coins, genome {genome_size()} weights", flush=True)
     rng = np.random.default_rng(a.seed)
     winners = []
+    start_pool(sets)
     with open(f"{REPORTS}/evo/log.csv", "w") as log:
         log.write("run,gen,alive,dead,train_best,heldout_top5,heldout_best,sigma\n")
         for r in range(1, a.runs + 1):
             b = evolve_run(sets, r, a.gens, a.pop, a.patience, rng, log)
             np.save(f"{BRAINS}/run{r}.npy", b["g"])
             winners.append((b["val"], r, b))
+    stop_pool()
     val, r, b = max(winners, key=lambda w: w[0])
     name = "final" if a.final else "best"
     np.save(f"{BRAINS}/{name}.npy", b["g"])
@@ -359,7 +515,7 @@ def cmd_test(a):
     os.makedirs(REPORTS, exist_ok=True)
     lines, finals, holds = [], [], []
     for s in a.coins:
-        if not os.path.exists(f"{DATA}/{s}.csv"):
+        if not os.path.exists(data_path(s)):
             continue
         df = load(s, TEST_START, TEST_END)
         X, nxt, ok = features(df)
@@ -376,35 +532,55 @@ def cmd_test(a):
     lines.append(f"\naverage   bot ${np.mean(finals):>10,.2f}   hold ${np.mean(holds):>10,.2f}")
     lines.append(f"best brain on last {TEST_MONTHS} months ({a.coins[best]}): $1,000 -> ${finals[best]:,.2f}")
     wins = sum(f > 1000 for f in finals)
-    passed = np.mean(finals) > 1000 and wins > len(finals) / 2
-    lines.append(f"profitable on {wins}/{len(finals)} coins  ->  {'PASSED' if passed else 'FAILED (this brain dies)'}")
+    passed = np.mean(finals) > 1000 + RENT and wins > len(finals) / 2
+    lines.append(f"profitable on {wins}/{len(finals)} coins, needs average > ${1000 + RENT:,.2f} (rent ${RENT:g})"
+                 f"  ->  {'PASSED' if passed else 'FAILED (this brain dies)'}")
     out = "\n".join(lines)
     print(out)
     tg(("✅ نجح العقل في الاختبار النهائي!" if passed else "💀 العقل فشل في الاختبار النهائي ومات.")
        + f"\nآخر {TEST_MONTHS} شهور: متوسط 1,000$ ← {np.mean(finals):,.2f}$ (الاحتفاظ: {np.mean(holds):,.2f}$)"
-       + f"\nربح في {wins} من {len(finals)} عملة")
+       + f"\nربح في {wins} من {len(finals)} عملة" + (f" · الإيجار المطلوب: {RENT:g}$" if RENT else ""))
     open(f"{REPORTS}/test_last_{TEST_MONTHS}m.txt", "w").write(out + "\n")
+    a._exam = dict(avg=float(np.mean(finals)), hold=float(np.mean(holds)), wins=int(wins), coins=len(finals))
     return passed
 
 
 # ---------------------------------------------------------------- paper trading
+def brain_for_paper():
+    """the brain delivered by the GPU (repo brains/latest.npy) wins; else this machine's own"""
+    for f in (f"{CODE}/brains/latest.npy", f"{BRAINS}/final.npy", f"{BRAINS}/best.npy"):
+        if os.path.exists(f):
+            return f
+    return None
+
+
 def cmd_paper(a):
-    f = f"{BRAINS}/final.npy" if os.path.exists(f"{BRAINS}/final.npy") else f"{BRAINS}/best.npy"
-    print("using", f)
+    f = brain_for_paper()
+    if not f:
+        msg = "⏳ ما فيه عقل ناجح لين الحين. التداول الورقي ينتظر أول عقل يجتاز الاختبار النهائي."
+        print(msg); tg(msg)
+        while not brain_for_paper():
+            time.sleep(600)
+        f = brain_for_paper()
     g = np.load(f)[None]
+    brain_id = f"{os.path.basename(f)}:{int(os.path.getmtime(f))}:{float(np.abs(g).sum()):.4f}"
     state_f = f"{REPORTS}/paper_state.json"
     os.makedirs(REPORTS, exist_ok=True)
     st = json.load(open(state_f)) if os.path.exists(state_f) else None
-    print(f"paper trading {a.symbol} with fake $1,000, every {a.every} min. Ctrl+C to stop.")
+    if st and st.get("brain") != brain_id:             # a new brain arrived: fresh fake $1,000
+        tg(f"🧠 عقل جديد استلم التداول الورقي ({os.path.basename(f)}). الحساب القديم انتهى عند "
+           f"{st.get('last_equity', 1000):,.2f}$، ويبدأ حساب جديد بـ 1,000$.")
+        st = None
+    print(f"paper trading {a.symbol} {INTERVAL} with fake $1,000 using {f}. Ctrl+C to stop.")
     while True:
         try:
-            df = fetch_klines(a.symbol, int(time.time() * 1000) - 260 * 3600_000)
+            df = fetch_klines(a.symbol, int(time.time() * 1000) - 260 * BAR_MS)
             df = df[df.ct < time.time() * 1000].reset_index(drop=True)   # closed candles only
             X, _, _ = features(df)
             want = float(think(g, X[-1:])[0, 0]) if not np.isnan(X[-1]).any() else 0.0
-            price = float(fetch_klines(a.symbol, int(time.time() * 1000) - 3600_000).c.iloc[-1])
+            price = float(df.c.iloc[-1])
             if st is None:
-                st = dict(cash=1000.0, coin=0.0, start_price=price, trades=0)
+                st = dict(cash=1000.0, coin=0.0, start_price=price, trades=0, brain=brain_id)
             holding = st["coin"] > 0
             if (want == 1) != holding:
                 tg(f"{'🟢 شراء' if want == 1 else '🔴 بيع'} {a.symbol[:-4]} على {price:,.2f}$", status=False)
@@ -413,10 +589,11 @@ def cmd_paper(a):
             elif want == 0 and holding:
                 st["cash"], st["coin"] = st["coin"] * price * (1 - FEE), 0.0; st["trades"] += 1
             eq = st["cash"] + st["coin"] * price
+            st["last_equity"] = eq
             hold = 1000 * price / st["start_price"]
             line = (f"{datetime.now():%Y-%m-%d %H:%M}  bot ${eq:,.2f} ({(eq/1000-1)*100:+.2f}%)  "
                     f"{a.symbol[:-4]} hold ${hold:,.2f}  trades {st['trades']}")
-            print(line)
+            print(line, flush=True)
             STATUS["text"] = "📈 تداول ورقي\n" + line
             day = datetime.now().strftime("%Y-%m-%d")
             if st.get("last_report") != day and datetime.now().hour >= 20:
@@ -426,7 +603,9 @@ def cmd_paper(a):
             json.dump(st, open(state_f, "w"))
         except Exception as e:
             print("error:", e)
-        time.sleep(a.every * 60)
+        # wake up just after the next candle closes
+        step = a.every * 60_000
+        time.sleep(max(5, (step - time.time() * 1000 % step) / 1000 + 5))
 
 
 # ---------------------------------------------------------------- auto (for Railway)
@@ -453,14 +632,72 @@ def cmd_auto(a):
             time.sleep(24 * 3600)
 
 
+# ---------------------------------------------------------------- RunPod (one GPU session)
+LEDGER = os.path.join(CODE, "ledger", "spend.csv")      # committed to the repo: survives pod deletion
+
+
+def month_spend():
+    if not os.path.exists(LEDGER):
+        return 0.0
+    df = pd.read_csv(LEDGER)
+    return float(df[df.date.str[:7] == NOW.strftime("%Y-%m")].cost.sum())
+
+
+def cmd_pod(a):
+    """budget check -> download -> evolve -> exam (up to --attempts) -> deliver the brain if one passed.
+    run.sh commits ledger/ and brains/latest.* to GitHub and deletes the pod afterwards."""
+    t0 = float(os.environ.get("POD_START", time.time()))
+    price = float(os.environ.get("GPU_PRICE", "0.34"))   # $/hour of the rented GPU
+    budget = float(os.environ.get("BUDGET", "15"))       # $ per month
+    spent = month_spend()
+    if spent >= budget:
+        tg(f"🛑 ميزانية الشهر خلصت: صرفنا {spent:.2f}$ من {budget:.2f}$. ما بدأت تطوّر جديد.")
+        print("budget exhausted"); return
+    tg(f"🚀 بدأ التطوّر على كرت الشاشة · شموع {INTERVAL} · الصرف هذا الشهر {spent:.2f}$ من {budget:.2f}$")
+    cmd_download(a)
+    result, passed = "failed", False
+    for attempt in range(1, a.attempts + 1):
+        a.seed, a.final = int(time.time()) % 100000 + attempt, False
+        tg(f"🌱 المحاولة {attempt} من {a.attempts}: ولادة {a.pop} عقل × {a.runs} جولات")
+        cmd_evolve(a)
+        if cmd_test(a):
+            passed = True
+            break
+        cost = (time.time() - t0) / 3600 * price
+        if spent + cost >= budget:
+            tg(f"🛑 وقفت المحاولات: الصرف وصل {spent + cost:.2f}$ من ميزانية {budget:.2f}$")
+            break
+    if passed:
+        tg("🔁 نجح عقل! يتعلم الحين من جديد على كل البيانات لين اليوم، وبعدها يتسلّم التداول الورقي")
+        a.final = True
+        cmd_evolve(a)
+        os.makedirs(f"{CODE}/brains", exist_ok=True)
+        np.save(f"{CODE}/brains/latest.npy", np.load(f"{BRAINS}/final.npy"))
+        json.dump(dict(date=NOW.strftime("%Y-%m-%d %H:%M"), interval=INTERVAL, fee=FEE, rent=RENT,
+                       exam=getattr(a, "_exam", {})), open(f"{CODE}/brains/latest.json", "w"), indent=1)
+        result = "passed"
+    hours = (time.time() - t0) / 3600
+    cost = hours * price
+    os.makedirs(os.path.dirname(LEDGER), exist_ok=True)
+    new = not os.path.exists(LEDGER)
+    with open(LEDGER, "a") as f:
+        if new:
+            f.write("date,hours,cost,interval,result\n")
+        f.write(f"{NOW.strftime('%Y-%m-%d')},{hours:.2f},{cost:.2f},{INTERVAL},{result}\n")
+    ex = getattr(a, "_exam", {})
+    tg(f"🧾 انتهت جلسة كرت الشاشة: {hours:.1f} ساعة · {cost:.2f}$ · الصرف هذا الشهر {spent + cost:.2f}$ من {budget:.2f}$\n"
+       + (f"✅ العقل الجديد في طريقه للتداول الورقي (الاختبار: {ex.get('avg', 0):,.2f}$ مقابل الاحتفاظ {ex.get('hold', 0):,.2f}$)"
+          if passed else "💀 ما نجح ولا عقل هالمرة. الكرت ينطفي الحين."))
+
+
 # ---------------------------------------------------------------- main
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("download", "evolve", "test", "paper", "auto"):
+    for name in ("download", "evolve", "test", "paper", "auto", "pod"):
         p = sub.add_parser(name)
         p.add_argument("--coins", nargs="+", default=COINS)
-    for name in ("evolve", "auto"):
+    for name in ("evolve", "auto", "pod"):
         e = sub.choices[name]
         e.add_argument("--runs", type=int, default=3)
         e.add_argument("--pop", type=int, default=100)
@@ -470,10 +707,13 @@ if __name__ == "__main__":
         e.add_argument("--max-dd", type=float, default=MAX_DD, help="drawdown that kills a brain (0.35 = 35%%)")
         e.add_argument("--final", action="store_true", help="evolve on all data up to today (after test passed)")
     sub.choices["auto"].add_argument("--attempts", type=int, default=5)
+    sub.choices["pod"].add_argument("--attempts", type=int, default=3)
     for name in ("paper", "auto"):
         pp = sub.choices[name]
         pp.add_argument("--symbol", default="BTCUSDT")
-        pp.add_argument("--every", type=int, default=5)
+        pp.add_argument("--every", type=int, default=BAR_MIN, help="minutes between checks (default: candle size)")
     a = ap.parse_args()
-    tg_start()
-    {"download": cmd_download, "evolve": cmd_evolve, "test": cmd_test, "paper": cmd_paper, "auto": cmd_auto}[a.cmd](a)
+    if a.cmd in ("paper", "auto"):
+        tg_start()
+    {"download": cmd_download, "evolve": cmd_evolve, "test": cmd_test, "paper": cmd_paper, "auto": cmd_auto,
+     "pod": cmd_pod}[a.cmd](a)

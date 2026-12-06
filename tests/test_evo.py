@@ -12,7 +12,11 @@ sys.path.insert(0, ROOT)
 @pytest.fixture
 def evo(tmp_path, monkeypatch):
     monkeypatch.setenv("STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("INTERVAL", "1h")                    # small synthetic data keeps tests fast
     monkeypatch.delenv("TELEGRAM_BOT_TOKEN", raising=False)
+    monkeypatch.delenv("RENT", raising=False)
+    monkeypatch.delenv("FEE", raising=False)
+    monkeypatch.setenv("BACKEND", "numpy")
     import evo as m
     m = importlib.reload(m)
     os.makedirs(m.DATA)
@@ -23,7 +27,7 @@ def evo(tmp_path, monkeypatch):
         c = 100 * np.exp(np.cumsum(rng.normal(0, 0.01, T)))
         t = t0 + np.arange(T) * 3600_000
         pd.DataFrame(dict(t=t, o=c, h=c, l=c, c=c, v=rng.lognormal(5, 1, T), ct=t + 3599_999)) \
-          .to_csv(f"{m.DATA}/{s}.csv", index=False)
+          .to_csv(m.data_path(s), index=False)
     return m
 
 
@@ -73,3 +77,51 @@ def test_evolve_and_exam_end_to_end(evo):
     evo.cmd_evolve(a)
     assert os.path.exists(f"{evo.BRAINS}/best.npy")
     assert isinstance(evo.cmd_test(a), (bool, np.bool_))
+
+
+def test_torch_backend_matches_numpy(evo):
+    torch = pytest.importorskip("torch")
+    sets = evo.prep_train(["AAAUSDT", "BBBUSDT"])
+    G = np.random.default_rng(3).normal(0, 0.5, (12, evo.genome_size())).astype(np.float32)
+    f_np, per_np, dd_np = evo.score(G, sets, "tr")
+    evo._TORCH = (torch, "cpu")
+    try:
+        f_t, per_t, dd_t = evo.score(G, sets, "tr")
+    finally:
+        evo._TORCH = False
+    assert np.allclose(per_np, per_t, atol=1e-5) and np.allclose(dd_np, dd_t, atol=1e-4)
+
+
+def test_rent_makes_survival_harder(evo, monkeypatch):
+    sets = evo.prep_train(["AAAUSDT"])
+    assert evo.rent_per_day(sets) == 0
+    monkeypatch.setattr(evo, "RENT", 2.0)
+    r = evo.rent_per_day(sets)
+    days = sets[0]["tr"].sum() / evo.BARS_PER_DAY
+    assert r > 0 and np.isclose(r * days, np.log1p(2 / 1000))
+
+
+def test_bulk_archive_parser_handles_microseconds():
+    import io, zipfile, evo as m
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("x.csv", "1735689600000000,1,2,0.5,1.5,10,1735689899999999,0,0,0,0,0\n"
+                            "1735689900000000,1.5,2,1,1.8,12,1735690199999999,0,0,0,0,0\n")
+    df = m.parse_bulk(buf.getvalue())
+    assert list(df.t) == [1735689600000, 1735689900000] and df.c.iloc[-1] == 1.8
+
+
+def test_five_minute_settings(monkeypatch):
+    monkeypatch.setenv("INTERVAL", "5m")
+    import evo as m
+    m = importlib.reload(m)
+    assert m.BARS_PER_DAY == 288 and m.BAR_MS == 300_000 and m.data_path("BTCUSDT").endswith("BTCUSDT_5m.csv")
+
+
+def test_budget_ledger(evo, monkeypatch, tmp_path):
+    monkeypatch.setattr(evo, "LEDGER", str(tmp_path / "spend.csv"))
+    assert evo.month_spend() == 0
+    month = evo.NOW.strftime("%Y-%m")
+    (tmp_path / "spend.csv").write_text(f"date,hours,cost,interval,result\n{month}-01,2,0.68,5m,failed\n"
+                                        f"{month}-02,3,1.02,5m,passed\n2000-01-01,9,9,5m,failed\n")
+    assert np.isclose(evo.month_spend(), 1.70)

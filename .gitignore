@@ -1,5 +1,7 @@
 data/
-brains/
+brains/*
+!brains/latest.npy
+!brains/latest.json
 reports/
 __pycache__/
 *.pyc
