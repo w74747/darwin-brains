@@ -249,7 +249,9 @@ def score(G, sets, key):
     """per coin: daily mean log-return and max drawdown -> robust score: mean - std across coins"""
     per, dds = [], []
     for d in sets:
-        p = pnl_bars(think(G, d["X"]), d["nxt"])[:, d[key]]
+        # brains are evaluated in small batches so memory stays ~300MB even with 12 coins
+        p = np.concatenate([pnl_bars(think(G[i:i + 25], d["X"]), d["nxt"])[:, d[key]]
+                            for i in range(0, len(G), 25)])
         per.append(p.sum(1) / (p.shape[1] / 24))
         eq = np.cumsum(p, 1)
         dds.append(1 - np.exp((eq - np.maximum.accumulate(np.maximum(eq, 0), 1)).min(1)))

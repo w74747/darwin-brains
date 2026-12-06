@@ -19,7 +19,8 @@ Commands: `download | evolve [--final] | test | paper | auto`.
 - Split (moves with today's date): train = 2020 -> 6 months ago, every 4th month held out
   (early stopping, patience 400 gens); test = last `TEST_MONTHS`=6 months, never seen.
 - Brain: MLP 12 features -> 16 -> 8 -> 1 (tanh), 353 weights. Output > 0 = hold coin, else cash
-  (spot, long-only). Fee 0.1% per side. Population evaluated vectorised (np.matmul, in-place ops).
+  (spot, long-only). Fee 0.1% per side. Population evaluated vectorised in batches of 25 (np.matmul, in-place ops): ~4 s/generation
+  and ~430 MB peak with 12 coins.
 - Survival (`evolve_run`): alive = mean daily return > 0 AND max drawdown < MAX_DD (0.35).
   Score = mean - std of daily return across coins. Top 10% survivors kept; children = uniform
   crossover of survivors + accumulated "lesson" (survivors mean - dead mean) + adaptive Gaussian
@@ -49,8 +50,8 @@ Push to main auto-deploys and restarts `auto` (data on the volume is kept).
 - Report results honestly, including failures and "no edge found".
 
 ## Workflow
-- No test suite yet. Smoke test locally with synthetic CSVs in ./data and tiny runs:
-  `python evo.py evolve --coins BTCUSDT ETHUSDT --runs 1 --gens 3 && python evo.py test --coins BTCUSDT ETHUSDT`
+- Tests (offline, synthetic data): `pip install pytest && python -m pytest -q`. They guard the
+  train/exam split (no leakage), fees, the survival rule, batched scoring and an end-to-end run.
 - Work on a branch, open a PR with an Arabic description; Abdullah reviews and merges.
 - Project notes (Arabic) live in the Obsidian vault:
   C:\Users\abaom\OneDrive\Desktop\Abdullah's Brain\Projects\darwin-brains.md and
@@ -61,4 +62,4 @@ Push to main auto-deploys and restarts `auto` (data on the volume is kept).
 - TELEGRAM_BOT_TOKEN not set yet; the first token was exposed in chat and must be revoked.
 - Repo contains a stray empty `test` file from repo creation (delete with Abdullah's OK).
 - Ideas: monkey/luck test as optional flag, dashboard of the evolution log, multi-coin paper
-  trading, tests for the split (no leakage) and survival rule.
+  trading.
