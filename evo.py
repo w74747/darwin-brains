@@ -13,6 +13,12 @@ Requires: numpy, pandas   (pip install numpy pandas)
 Simulation only. Not financial advice.
 """
 import argparse, json, os, sys, threading, time, urllib.parse, urllib.request
+
+# one math thread per process: many threads fighting over tiny matrices made Railway ~30x slower.
+# Speed comes from evaluating coins in parallel processes instead (see score()).
+for _v in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
+    os.environ.setdefault(_v, "1")
+import multiprocessing as mp
 from datetime import datetime, timezone
 
 import numpy as np
@@ -245,17 +251,49 @@ def prep_train(coins, final=False):
     return sets
 
 
+def _coin_score(d, G, key):
+    """daily mean log-return and max drawdown of every brain on one coin"""
+    # brains are evaluated in small batches so memory stays low
+    p = np.concatenate([pnl_bars(think(G[i:i + 25], d["X"]), d["nxt"])[:, d[key]]
+                        for i in range(0, len(G), 25)])
+    eq = np.cumsum(p, 1)
+    dd = 1 - np.exp((eq - np.maximum.accumulate(np.maximum(eq, 0), 1)).min(1))
+    return p.sum(1) / (p.shape[1] / 24), dd
+
+
+_SETS, _POOL = None, None
+
+
+def _worker(args):
+    i, G, key = args
+    return _coin_score(_SETS[i], G, key)
+
+
+def start_pool(sets):
+    """one process per coin (up to the CPU count); workers inherit the data via fork"""
+    global _SETS, _POOL
+    _SETS = sets
+    n = min(len(sets), int(os.environ.get("WORKERS", os.cpu_count() or 1)))
+    if n > 1 and "fork" in mp.get_all_start_methods():
+        _POOL = mp.get_context("fork").Pool(n)
+        print(f"parallel: {n} worker processes", flush=True)
+
+
+def stop_pool():
+    global _SETS, _POOL
+    if _POOL:
+        _POOL.close(); _POOL.join()
+    _SETS, _POOL = None, None
+
+
 def score(G, sets, key):
     """per coin: daily mean log-return and max drawdown -> robust score: mean - std across coins"""
-    per, dds = [], []
-    for d in sets:
-        # brains are evaluated in small batches so memory stays ~300MB even with 12 coins
-        p = np.concatenate([pnl_bars(think(G[i:i + 25], d["X"]), d["nxt"])[:, d[key]]
-                            for i in range(0, len(G), 25)])
-        per.append(p.sum(1) / (p.shape[1] / 24))
-        eq = np.cumsum(p, 1)
-        dds.append(1 - np.exp((eq - np.maximum.accumulate(np.maximum(eq, 0), 1)).min(1)))
-    per, dds = np.stack(per, 1), np.stack(dds, 1)        # (P, coins)
+    if _POOL is not None and sets is _SETS:
+        res = _POOL.map(_worker, [(i, G, key) for i in range(len(sets))])
+    else:
+        res = [_coin_score(d, G, key) for d in sets]
+    per = np.stack([r[0] for r in res], 1)               # (P, coins)
+    dds = np.stack([r[1] for r in res], 1)
     return per.mean(1) - per.std(1), per, dds.max(1)
 
 
@@ -272,6 +310,7 @@ def evolve_run(sets, run, gens, pop, patience, rng, log):
     sigma, lesson, lr = 0.1, np.zeros(n, np.float32), 0.5
     best = dict(val=-np.inf, g=None, gen=0)
     best_train, total_dead = -np.inf, 0
+    t_gen = time.time()
     for gen in range(1, gens + 1):
         fit, per, dd = score(G, sets, "tr")
         alive = (per.mean(1) > 0) & (dd < MAX_DD)        # survival rule
@@ -294,7 +333,9 @@ def evolve_run(sets, run, gens, pop, patience, rng, log):
             tg(STATUS["text"])
         if gen % 25 == 0 or gen == 1:
             print(f"run {run} gen {gen:4d}  alive {n_alive:3d}  died {n_dead:3d} (total {total_dead})  "
-                  f"best train {fit[0]*100:+.3f}%/day  best held-out {best['val']*100:+.3f}% (gen {best['gen']})", flush=True)
+                  f"best train {fit[0]*100:+.3f}%/day  best held-out {best['val']*100:+.3f}% (gen {best['gen']})  "
+                  f"[{(time.time() - t_gen) / (1 if gen == 1 else 25):.1f}s/gen]", flush=True)
+            t_gen = time.time()
         if gen - best["gen"] >= patience:
             print(f"run {run}: no held-out improvement for {patience} generations, stopping at gen {gen}")
             break
@@ -341,12 +382,14 @@ def cmd_evolve(a):
           f"{len(sets)} coins, genome {genome_size()} weights")
     rng = np.random.default_rng(a.seed)
     winners = []
+    start_pool(sets)
     with open(f"{REPORTS}/evo/log.csv", "w") as log:
         log.write("run,gen,alive,dead,train_best,heldout_top5,heldout_best,sigma\n")
         for r in range(1, a.runs + 1):
             b = evolve_run(sets, r, a.gens, a.pop, a.patience, rng, log)
             np.save(f"{BRAINS}/run{r}.npy", b["g"])
             winners.append((b["val"], r, b))
+    stop_pool()
     val, r, b = max(winners, key=lambda w: w[0])
     name = "final" if a.final else "best"
     np.save(f"{BRAINS}/{name}.npy", b["g"])

@@ -19,8 +19,9 @@ Commands: `download | evolve [--final] | test | paper | auto`.
 - Split (moves with today's date): train = 2020 -> 6 months ago, every 4th month held out
   (early stopping, patience 400 gens); test = last `TEST_MONTHS`=6 months, never seen.
 - Brain: MLP 12 features -> 16 -> 8 -> 1 (tanh), 353 weights. Output > 0 = hold coin, else cash
-  (spot, long-only). Fee 0.1% per side. Population evaluated vectorised in batches of 25 (np.matmul, in-place ops): ~4 s/generation
-  and ~430 MB peak with 12 coins.
+  (spot, long-only). Fee 0.1% per side. Population evaluated vectorised in batches of 25 (np.matmul, in-place ops); coins scored in
+  parallel processes (fork Pool, `WORKERS` env, default = CPU count) with BLAS pinned to 1 thread
+  (multi-threaded BLAS made Railway ~2 min/gen instead of seconds). Progress lines show s/gen.
 - Survival (`evolve_run`): alive = mean daily return > 0 AND max drawdown < MAX_DD (0.35).
   Score = mean - std of daily return across coins. Top 10% survivors kept; children = uniform
   crossover of survivors + accumulated "lesson" (survivors mean - dead mean) + adaptive Gaussian
