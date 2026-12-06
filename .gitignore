@@ -1,0 +1,6 @@
+data/
+brains/
+reports/
+__pycache__/
+*.pyc
+.env
