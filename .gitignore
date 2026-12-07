@@ -4,6 +4,8 @@ brains/*
 !brains/latest.json
 !brains/candidate.npy
 !brains/candidate.json
+!brains/candidate_*.npy
+!brains/candidate_*.json
 reports/
 __pycache__/
 *.pyc

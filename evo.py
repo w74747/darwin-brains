@@ -523,8 +523,8 @@ def cmd_evolve(a):
 
 
 # ---------------------------------------------------------------- test (last months)
-def cmd_test(a):
-    g = np.load(f"{BRAINS}/best.npy")[None]
+def cmd_test(a, brain=None, quiet=False):
+    g = np.load(brain or f"{BRAINS}/best.npy")[None]
     os.makedirs(REPORTS, exist_ok=True)
     lines, finals, holds, per_coin = [], [], [], {}
     for s in a.coins:
@@ -550,9 +550,10 @@ def cmd_test(a):
                  f"  ->  {'PASSED' if passed else 'FAILED (this brain dies)'}")
     out = "\n".join(lines)
     print(out)
-    tg(("✅ نجح العقل في الاختبار النهائي!" if passed else "💀 العقل فشل في الاختبار النهائي ومات.")
-       + f"\nآخر {TEST_MONTHS} شهور: متوسط 1,000$ ← {np.mean(finals):,.2f}$ (الاحتفاظ: {np.mean(holds):,.2f}$)"
-       + f"\nربح في {wins} من {len(finals)} عملة" + (f" · الإيجار المطلوب: {RENT:g}$" if RENT else ""))
+    if not quiet:
+        tg(("✅ نجح العقل في الاختبار النهائي!" if passed else "💀 العقل فشل في الاختبار النهائي ومات.")
+           + f"\nآخر {TEST_MONTHS} شهور: متوسط 1,000$ ← {np.mean(finals):,.2f}$ (الاحتفاظ: {np.mean(holds):,.2f}$)"
+           + f"\nربح في {wins} من {len(finals)} عملة" + (f" · الإيجار المطلوب: {RENT:g}$" if RENT else ""))
     open(f"{REPORTS}/test_last_{TEST_MONTHS}m.txt", "w").write(out + "\n")
     a._exam = dict(avg=float(np.mean(finals)), hold=float(np.mean(holds)), wins=int(wins), coins=len(finals),
                    per_coin=per_coin)                   # coin: [bot $, hold $, trades]
@@ -679,6 +680,8 @@ def cmd_pod(a):
         print("budget exhausted"); return
     tg(f"🚀 بدأ التطوّر على كرت الشاشة · شموع {INTERVAL} · الصرف هذا الشهر {spent:.2f}$ من {budget:.2f}$")
     cmd_download(a)
+    if os.environ.get("COLLECT") == "1":
+        return pod_collect(a, t0, deadline, price, budget, spent)
     result, passed, took = "failed", False, 0.0
     for attempt in range(1, a.attempts + 1):
         if attempt > 1 and time.time() + 1.2 * took > deadline:
@@ -724,6 +727,47 @@ def cmd_pod(a):
        + ((f"✅ العقل الجديد في طريقه للتداول الورقي" if name == "latest" else f"✅ عقل تأكيد ناجح انحفظ باسم {name}")
           + f" (الاختبار: {ex.get('avg', 0):,.2f}$ مقابل الاحتفاظ {ex.get('hold', 0):,.2f}$)"
           if passed else "💀 ما نجح ولا عقل هالمرة. الكرت ينطفي الحين."))
+
+
+def pod_collect(a, t0, deadline, price, budget, spent):
+    """COLLECT=1: keep evolving until the time is used, exam EVERY run's champion, keep every brain that passes
+    as brains/candidate_<n>.npy|json (no re-train on all data: that is done later only for the brain we pick)."""
+    os.makedirs(f"{CODE}/brains", exist_ok=True)
+    n = len([f for f in os.listdir(f"{CODE}/brains") if f.startswith("candidate_") and f.endswith(".npy")])
+    found, tested, took, attempt = 0, 0, 0.0, 0
+    target = int(os.environ.get("TARGET", "0"))          # stop once this many brains passed (0 = use all the time)
+    while attempt < a.attempts and not (target and found >= target):
+        attempt += 1
+        if attempt > 1 and time.time() + 1.2 * took > deadline:
+            tg(f"⏱️ الوقت ما يكفي لمحاولة {attempt}، أسلّم اللي عندي")
+            break
+        if spent + (time.time() - t0) / 3600 * price >= budget:
+            tg("🛑 الميزانية وصلت حدها، أسلّم اللي عندي")
+            break
+        t_att = time.time()
+        a.seed, a.final = int(time.time()) % 100000 + attempt, False
+        tg(f"🌱 المحاولة {attempt}: {a.pop} عقل × {a.runs} جولات · لين الحين نجح {found} من {tested}")
+        cmd_evolve(a)
+        took = time.time() - t_att
+        for r in range(1, a.runs + 1):
+            tested += 1
+            if cmd_test(a, f"{BRAINS}/run{r}.npy", quiet=True):
+                n += 1; found += 1
+                np.save(f"{CODE}/brains/candidate_{n}.npy", np.load(f"{BRAINS}/run{r}.npy"))
+                ex = a._exam
+                json.dump(dict(date=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"), interval=INTERVAL,
+                               fee=FEE, rent=RENT, attempt=attempt, run=r, retrained_on_all_data=False, exam=ex),
+                          open(f"{CODE}/brains/candidate_{n}.json", "w"), indent=1)
+                tg(f"✅ عقل ناجح رقم {n}: 1,000$ ← {ex['avg']:,.2f}$ (الاحتفاظ {ex['hold']:,.2f}$) · ربح في {ex['wins']} من {ex['coins']}")
+    hours = (time.time() - t0) / 3600
+    cost = hours * price
+    os.makedirs(os.path.dirname(LEDGER), exist_ok=True)
+    new = not os.path.exists(LEDGER)
+    with open(LEDGER, "a") as f:
+        if new:
+            f.write("date,hours,cost,interval,result\n")
+        f.write(f"{NOW.strftime('%Y-%m-%d')},{hours:.2f},{cost:.2f},{INTERVAL},collected:{found}/{tested}\n")
+    tg(f"🧾 انتهت جلسة الجمع: {hours:.1f} ساعة · {cost:.2f}$ · نجح {found} عقل من {tested} في الاختبار النهائي")
 
 
 # ---------------------------------------------------------------- main
