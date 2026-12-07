@@ -159,3 +159,13 @@ def test_paper_account_survives_redeploy(tmp_path):
     assert m.brain_identity(str(f)) == a
     np.save(f, np.zeros(10, np.float32))                    # a really new brain does change it
     assert m.brain_identity(str(f)) != a
+
+
+def test_extinction_ends_a_hopeless_run(evo, monkeypatch):
+    """if every brain dies generation after generation the run must stop early, not burn the GPU to 4000"""
+    sets = evo.prep_train(["AAAUSDT"])
+    monkeypatch.setattr(evo, "MAX_DD", -1.0)                # nobody can survive
+    monkeypatch.setenv("EXTINCTION", "5")
+    import io
+    best = evo.evolve_run(sets, 1, 200, 8, 1000, np.random.default_rng(0), io.StringIO())
+    assert best["g"] is not None

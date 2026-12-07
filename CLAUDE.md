@@ -34,6 +34,8 @@ Commands: `download | evolve [--final] | test | paper | auto | pod`.
   Score = mean - std of daily return across coins. Top 10% survivors kept; children = uniform
   crossover of survivors + accumulated "lesson" (survivors mean - dead mean) + adaptive Gaussian
   mutation. All dead -> restart from best-ever, lesson kept. Best brain chosen on HELD-OUT score.
+  Extinction: whole population dead `EXTINCTION` (150) gens in a row -> run ends early so the next
+  run starts a new random lineage (seen 2026-12-07: a run stuck at 0 alive for 500+ gens).
 - Exam (`cmd_test`): pass = average equity > $1,000 AND profitable on > half the coins.
 - GPU: `torch_backend()` is used automatically when CUDA exists (or BACKEND=torch); it must
   match the numpy scorer (tested). BACKEND=numpy forces CPU.

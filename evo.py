@@ -434,7 +434,8 @@ def evolve_run(sets, run, gens, pop, patience, rng, log):
     G = rng.normal(0, 0.5, (pop, n)).astype(np.float32)
     sigma, lesson, lr = 0.1, np.zeros(n, np.float32), 0.5
     best = dict(val=-np.inf, g=None, gen=0)
-    best_train, total_dead = -np.inf, 0
+    best_train, total_dead, extinct_for = -np.inf, 0, 0
+    extinction = int(os.environ.get("EXTINCTION", "150"))    # whole population dead this many gens in a row = species extinct
     t_gen = time.time()
     for gen in range(1, gens + 1):
         fit, per, dd = score(G, sets, "tr")
@@ -444,6 +445,7 @@ def evolve_run(sets, run, gens, pop, patience, rng, log):
         n_alive = int(alive.sum())
         n_dead = pop - n_alive
         total_dead += n_dead
+        extinct_for = extinct_for + 1 if n_alive == 0 else 0
 
         # held-out check on the best survivors (or best brains if all died)
         top = G[alive][:5] if n_alive else G[:5]
@@ -461,6 +463,10 @@ def evolve_run(sets, run, gens, pop, patience, rng, log):
                   f"best train {fit[0]*100:+.3f}%/day  best held-out {best['val']*100:+.3f}% (gen {best['gen']})  "
                   f"[{(time.time() - t_gen) / (1 if gen == 1 else 25):.1f}s/gen]", flush=True)
             t_gen = time.time()
+        if extinction and extinct_for >= extinction:
+            print(f"run {run}: extinct - no brain survived {extinction} generations in a row, ending the run", flush=True)
+            tg(f"☠️ انقرضت الجولة {run}: ما عاش ولا عقل {extinction} جيل ورا بعض، نبدأ سلالة جديدة بدل ما نضيّع الوقت")
+            break
         if gen - best["gen"] >= patience:
             print(f"run {run}: no held-out improvement for {patience} generations, stopping at gen {gen}")
             break
