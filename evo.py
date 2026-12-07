@@ -428,10 +428,39 @@ def rent_per_day(sets):
     return math.log1p(RENT / 1000) / days
 
 
+def seed_brains():
+    """SEED_BRAINS=brains/latest.npy,brains/candidate_1.npy: the first generation are their children
+    (small mutations) instead of random brains. None = random start."""
+    paths = [p.strip() for p in os.environ.get("SEED_BRAINS", "").split(",") if p.strip()]
+    found = [np.load(p if os.path.isabs(p) else os.path.join(CODE, p)).astype(np.float32)
+             for p in paths if os.path.exists(p if os.path.isabs(p) else os.path.join(CODE, p))]
+    return np.stack(found) if found else None
+
+
+def seeds_saw_exam():
+    """True if a seed brain was re-trained on all data (so it has seen the exam months)"""
+    for p in [p.strip() for p in os.environ.get("SEED_BRAINS", "").split(",") if p.strip()]:
+        meta = os.path.join(CODE, p.replace(".npy", ".json"))
+        if p.endswith("_exam.npy"):
+            continue
+        try:
+            if json.load(open(meta)).get("retrained_on_all_data", True):
+                return True
+        except Exception:
+            return True
+    return False
+
+
 def evolve_run(sets, run, gens, pop, patience, rng, log):
     n = genome_size()
     rent = rent_per_day(sets)
-    G = rng.normal(0, 0.5, (pop, n)).astype(np.float32)
+    seeds = seed_brains()
+    if seeds is not None:                               # continue from brains that already succeeded
+        G = seeds[rng.integers(len(seeds), size=pop)] + rng.normal(0, 0.05, (pop, n)).astype(np.float32)
+        G[:len(seeds)] = seeds[:pop]                    # the parents themselves compete too
+        G = G.astype(np.float32)
+    else:
+        G = rng.normal(0, 0.5, (pop, n)).astype(np.float32)
     sigma, lesson, lr = 0.1, np.zeros(n, np.float32), 0.5
     best = dict(val=-np.inf, g=None, gen=0)
     best_train, total_dead, extinct_for = -np.inf, 0, 0
@@ -716,6 +745,8 @@ def cmd_pod(a):
             tg("⏱️ نجح عقل، بس الوقت ما يكفي لإعادة التعلم على كل البيانات، فبسلّم العقل اللي نجح كما هو")
         os.makedirs(f"{CODE}/brains", exist_ok=True)
         np.save(f"{CODE}/brains/{name}.npy", np.load(f"{BRAINS}/{'final' if final else 'best'}.npy"))
+        if final:                                       # the exam-taker never saw the exam months: clean seed later
+            np.save(f"{CODE}/brains/{name}_exam.npy", np.load(f"{BRAINS}/best.npy"))
         json.dump(dict(date=NOW.strftime("%Y-%m-%d %H:%M"), interval=INTERVAL, fee=FEE, rent=RENT,
                        retrained_on_all_data=final, exam=getattr(a, "_exam", {})),
                   open(f"{CODE}/brains/{name}.json", "w"), indent=1)
@@ -762,7 +793,9 @@ def pod_collect(a, t0, deadline, price, budget, spent):
                 np.save(f"{CODE}/brains/candidate_{n}.npy", np.load(f"{BRAINS}/run{r}.npy"))
                 ex = a._exam
                 json.dump(dict(date=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"), interval=INTERVAL,
-                               fee=FEE, rent=RENT, attempt=attempt, run=r, retrained_on_all_data=False, exam=ex),
+                               fee=FEE, rent=RENT, attempt=attempt, run=r, retrained_on_all_data=False,
+                               seeded_from=os.environ.get("SEED_BRAINS", ""), exam_contaminated=seeds_saw_exam(),
+                               exam=ex),
                           open(f"{CODE}/brains/candidate_{n}.json", "w"), indent=1)
                 tg(f"✅ عقل ناجح رقم {n}: 1,000$ ← {ex['avg']:,.2f}$ (الاحتفاظ {ex['hold']:,.2f}$) · ربح في {ex['wins']} من {ex['coins']}")
     hours = (time.time() - t0) / 3600

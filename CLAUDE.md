@@ -36,6 +36,11 @@ Commands: `download | evolve [--final] | test | paper | auto | pod`.
   mutation. All dead -> restart from best-ever, lesson kept. Best brain chosen on HELD-OUT score.
   Extinction: whole population dead `EXTINCTION` (150) gens in a row -> run ends early so the next
   run starts a new random lineage (seen 2026-12-07: a run stuck at 0 alive for 500+ gens).
+- Seeding: SEED_BRAINS=brains/latest.npy[,..] -> first generation = the seeds + small mutations
+  (sigma 0.05). CAUTION: latest.npy was re-trained on ALL data (saw the exam months), so exams of
+  its children are optimistic; candidate json records exam_contaminated. The pod now also keeps
+  brains/<name>_exam.npy (the brain that sat the exam, clean) for future clean seeding.
+  Live paper trading is the real judge for seeded brains.
 - Exam (`cmd_test`): pass = average equity > $1,000 AND profitable on > half the coins.
 - GPU: `torch_backend()` is used automatically when CUDA exists (or BACKEND=torch); it must
   match the numpy scorer (tested). BACKEND=numpy forces CPU.

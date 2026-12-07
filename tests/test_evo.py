@@ -169,3 +169,12 @@ def test_extinction_ends_a_hopeless_run(evo, monkeypatch):
     import io
     best = evo.evolve_run(sets, 1, 200, 8, 1000, np.random.default_rng(0), io.StringIO())
     assert best["g"] is not None
+
+
+def test_seeded_population_starts_near_the_parent(evo, monkeypatch, tmp_path):
+    parent = np.random.default_rng(5).normal(0, 0.5, evo.genome_size()).astype(np.float32)
+    np.save(tmp_path / "p.npy", parent)
+    monkeypatch.setenv("SEED_BRAINS", str(tmp_path / "p.npy"))
+    seeds = evo.seed_brains()
+    assert seeds.shape == (1, evo.genome_size()) and np.allclose(seeds[0], parent)
+    assert evo.seeds_saw_exam()                             # no metadata = assume it saw everything (honest default)
