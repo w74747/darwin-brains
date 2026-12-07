@@ -147,3 +147,15 @@ def test_parallel_bulk_download_keeps_month_order(monkeypatch):
     df = m.fetch_bulk("BTCUSDT", m.ms("2020-01-01"))
     assert df.t.is_monotonic_increasing and len(df) > 50
     assert pd.Timestamp(df.t.iloc[0], unit="ms").strftime("%Y-%m") == "2020-03"
+
+
+def test_paper_account_survives_redeploy(tmp_path):
+    """a redeploy rewrites brains/latest.npy with a new file time; the brain identity must not change"""
+    import os, evo as m
+    f = tmp_path / "latest.npy"
+    np.save(f, np.ones(10, np.float32))
+    a = m.brain_identity(str(f))
+    os.utime(f, (1, 1))
+    assert m.brain_identity(str(f)) == a
+    np.save(f, np.zeros(10, np.float32))                    # a really new brain does change it
+    assert m.brain_identity(str(f)) != a
