@@ -178,3 +178,27 @@ def test_seeded_population_starts_near_the_parent(evo, monkeypatch, tmp_path):
     seeds = evo.seed_brains()
     assert seeds.shape == (1, evo.genome_size()) and np.allclose(seeds[0], parent)
     assert evo.seeds_saw_exam()                             # no metadata = assume it saw everything (honest default)
+
+
+def test_run_resumes_from_checkpoint_after_a_crash(evo, monkeypatch, tmp_path):
+    import io
+    sets = evo.prep_train(["AAAUSDT"])
+    ck = str(tmp_path / "ck" / "r1.npz")
+    real, calls = evo.score, [0]
+
+    def crashing(G, s, key):
+        calls[0] += 1
+        if calls[0] > 2 * 55:                               # two score() calls per generation -> crash in gen 56
+            raise RuntimeError("pod restarted")
+        return real(G, s, key)
+    monkeypatch.setattr(evo, "score", crashing)
+    with pytest.raises(RuntimeError):
+        evo.evolve_run(sets, 1, 80, 8, 1000, np.random.default_rng(0), io.StringIO(), ckpt=ck)
+    z = np.load(ck)
+    assert int(z["gen"]) == 51                             # saved after gen 50
+    monkeypatch.setattr(evo, "score", real)
+    calls[0] = 0
+    best = evo.evolve_run(sets, 1, 80, 8, 1000, np.random.default_rng(99), io.StringIO(), ckpt=ck)
+    assert best["g"] is not None and best["gen"] <= 80
+    again = evo.evolve_run(sets, 1, 80, 8, 1000, np.random.default_rng(5), io.StringIO(), ckpt=ck)
+    assert again["val"] == best["val"]                    # a finished run is not redone

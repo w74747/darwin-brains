@@ -2,6 +2,10 @@
 # One GPU evolution session on RunPod. The pod deletes itself when done (or after MAX_HOURS),
 # so it never keeps billing.
 #
+# Start command (works on a fresh pod AND after a restart with a network volume on /workspace):
+#   bash -c 'cd /workspace && { [ -d repo/.git ] || git clone -q https://x-access-token:${GITHUB_TOKEN}@github.com/w74747/darwin-brains repo; } && bash repo/runpod/run.sh; runpodctl remove pod $RUNPOD_POD_ID || runpodctl pod delete $RUNPOD_POD_ID'
+# With a network volume, data downloads and checkpoints (STATE_DIR=/workspace/state) survive restarts.
+#
 # Pod environment variables (RunPod > Edit Template > Environment Variables):
 #   GITHUB_TOKEN        {{ RUNPOD_SECRET_github_token }}    fine-grained, darwin-brains only, Contents: read/write
 #   TELEGRAM_BOT_TOKEN  {{ RUNPOD_SECRET_telegram_token }}
@@ -30,7 +34,7 @@ trap stop_pod EXIT                                        # always: success, fai
 export POD_START="$(date +%s)" STATE_DIR=/workspace/state PYTHONUNBUFFERED=1
 cd /workspace
 REPO="https://x-access-token:${GITHUB_TOKEN}@github.com/w74747/darwin-brains"
-if [ -d repo/.git ]; then git -C repo pull -q; else git clone -q --depth 1 "$REPO" repo; fi
+if [ -d repo/.git ]; then git -C repo remote set-url origin "$REPO"; git -C repo fetch -q --depth 1 origin main && git -C repo reset -q --hard origin/main; else git clone -q --depth 1 "$REPO" repo; fi
 cd repo
 pip install -q numpy pandas
 
