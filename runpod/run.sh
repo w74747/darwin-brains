@@ -12,6 +12,7 @@
 #   INTERVAL   5m       candle size
 #   FEE        0.001    fee per side
 #   MAX_HOURS  6        hard stop
+#   BRAIN_NAME latest   "candidate" for a confirmation run (paper trading keeps its brain)
 #   EVO_ARGS            extra flags for evo.py pod, e.g. "--pop 200 --attempts 2"
 set -uo pipefail
 
@@ -35,9 +36,10 @@ python -u evo.py pod ${EVO_ARGS:-}
 # deliver: the cost ledger always, the brain only if one passed the exam
 git config user.name "darwin-brains pod"
 git config user.email "w74747@users.noreply.github.com"
-git add ledger/ brains/latest.npy brains/latest.json 2>/dev/null
+B="${BRAIN_NAME:-latest}"
+git add ledger/ "brains/$B.npy" "brains/$B.json" 2>/dev/null
 if ! git diff --cached --quiet; then
-  msg="ledger"; git diff --cached --quiet -- brains || msg="ledger + new brain"
+  msg="ledger"; git diff --cached --quiet -- brains || msg="ledger + new brain ($B)"
   git commit -q -m "[pod] $(date -u +%F) evolution session: $msg"
   for i in 1 2 3; do git pull -q --rebase && git push -q && break; sleep 5; done
 fi

@@ -41,6 +41,10 @@ Commands: `download | evolve [--final] | test | paper | auto | pod`.
   `ledger/spend.csv` (BUDGET env) -> download -> up to 3 attempts evolve+exam -> on pass
   `evolve --final` and write `brains/latest.npy|json` in the repo. run.sh commits ledger + brain
   to main and always deletes the pod (trap EXIT + MAX_HOURS timer). GPU_PRICE env = $/hour.
+  Time guard: no new attempt / no final re-train if it would not finish 20 min before MAX_HOURS
+  (then the passing brain is delivered as is, retrained_on_all_data=false). BRAIN_NAME=candidate
+  delivers brains/candidate.* for confirmation runs without replacing the paper-trading brain.
+  latest.json exam has per_coin {coin: [bot $, hold $, trades]}.
 - `paper` (Railway): uses repo `brains/latest.npy` first (delivered by the pod), else local
   final/best; waits if none. A new brain starts a fresh fake $1,000 account. Checks right after
   each candle closes. Only `paper`/`auto` poll Telegram (two pollers on one bot conflict).

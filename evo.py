@@ -526,7 +526,7 @@ def cmd_evolve(a):
 def cmd_test(a):
     g = np.load(f"{BRAINS}/best.npy")[None]
     os.makedirs(REPORTS, exist_ok=True)
-    lines, finals, holds = [], [], []
+    lines, finals, holds, per_coin = [], [], [], {}
     for s in a.coins:
         if not os.path.exists(data_path(s)):
             continue
@@ -539,7 +539,7 @@ def cmd_test(a):
         c = df.c.to_numpy()[ok]
         hold = 1000 * c[-1] / c[0]
         trades = int(np.abs(np.diff(pos[0][ok])).sum())
-        finals.append(eq); holds.append(hold)
+        finals.append(eq); holds.append(hold); per_coin[s] = [round(eq, 2), round(hold, 2), trades]
         lines.append(f"{s:9s} bot ${eq:>10,.2f}   hold ${hold:>10,.2f}   trades {trades}")
     best = max(range(len(finals)), key=lambda i: finals[i])
     lines.append(f"\naverage   bot ${np.mean(finals):>10,.2f}   hold ${np.mean(holds):>10,.2f}")
@@ -554,7 +554,8 @@ def cmd_test(a):
        + f"\nآخر {TEST_MONTHS} شهور: متوسط 1,000$ ← {np.mean(finals):,.2f}$ (الاحتفاظ: {np.mean(holds):,.2f}$)"
        + f"\nربح في {wins} من {len(finals)} عملة" + (f" · الإيجار المطلوب: {RENT:g}$" if RENT else ""))
     open(f"{REPORTS}/test_last_{TEST_MONTHS}m.txt", "w").write(out + "\n")
-    a._exam = dict(avg=float(np.mean(finals)), hold=float(np.mean(holds)), wins=int(wins), coins=len(finals))
+    a._exam = dict(avg=float(np.mean(finals)), hold=float(np.mean(holds)), wins=int(wins), coins=len(finals),
+                   per_coin=per_coin)                   # coin: [bot $, hold $, trades]
     return passed
 
 
@@ -660,6 +661,8 @@ def cmd_pod(a):
     """budget check -> download -> evolve -> exam (up to --attempts) -> deliver the brain if one passed.
     run.sh commits ledger/ and brains/latest.* to GitHub and deletes the pod afterwards."""
     t0 = float(os.environ.get("POD_START", time.time()))
+    deadline = t0 + float(os.environ.get("MAX_HOURS", "6")) * 3600 - 20 * 60   # 20 min to deliver before the hard stop
+    name = os.environ.get("BRAIN_NAME", "latest")       # "candidate" = confirmation run, does not touch paper trading
     price = float(os.environ.get("GPU_PRICE", "0.34"))   # $/hour of the rented GPU
     budget = float(os.environ.get("BUDGET", "15"))       # $ per month
     spent = month_spend()
@@ -668,11 +671,16 @@ def cmd_pod(a):
         print("budget exhausted"); return
     tg(f"🚀 بدأ التطوّر على كرت الشاشة · شموع {INTERVAL} · الصرف هذا الشهر {spent:.2f}$ من {budget:.2f}$")
     cmd_download(a)
-    result, passed = "failed", False
+    result, passed, took = "failed", False, 0.0
     for attempt in range(1, a.attempts + 1):
+        if attempt > 1 and time.time() + 1.2 * took > deadline:
+            tg(f"⏱️ ما يكفي الوقت لمحاولة {attempt}، وقفت قبل الحد الأقصى عشان ما نخسر النتائج")
+            break
+        t_att = time.time()
         a.seed, a.final = int(time.time()) % 100000 + attempt, False
         tg(f"🌱 المحاولة {attempt} من {a.attempts}: ولادة {a.pop} عقل × {a.runs} جولات")
         cmd_evolve(a)
+        took = time.time() - t_att
         if cmd_test(a):
             passed = True
             break
@@ -681,14 +689,20 @@ def cmd_pod(a):
             tg(f"🛑 وقفت المحاولات: الصرف وصل {spent + cost:.2f}$ من ميزانية {budget:.2f}$")
             break
     if passed:
-        tg("🔁 نجح عقل! يتعلم الحين من جديد على كل البيانات لين اليوم، وبعدها يتسلّم التداول الورقي")
-        a.final = True
-        cmd_evolve(a)
+        final = time.time() + 1.2 * took <= deadline
+        if final:
+            tg("🔁 نجح عقل! يتعلم الحين من جديد على كل البيانات لين اليوم"
+               + ("" if name != "latest" else "، وبعدها يتسلّم التداول الورقي"))
+            a.final = True
+            cmd_evolve(a)
+        else:
+            tg("⏱️ نجح عقل، بس الوقت ما يكفي لإعادة التعلم على كل البيانات، فبسلّم العقل اللي نجح كما هو")
         os.makedirs(f"{CODE}/brains", exist_ok=True)
-        np.save(f"{CODE}/brains/latest.npy", np.load(f"{BRAINS}/final.npy"))
+        np.save(f"{CODE}/brains/{name}.npy", np.load(f"{BRAINS}/{'final' if final else 'best'}.npy"))
         json.dump(dict(date=NOW.strftime("%Y-%m-%d %H:%M"), interval=INTERVAL, fee=FEE, rent=RENT,
-                       exam=getattr(a, "_exam", {})), open(f"{CODE}/brains/latest.json", "w"), indent=1)
-        result = "passed"
+                       retrained_on_all_data=final, exam=getattr(a, "_exam", {})),
+                  open(f"{CODE}/brains/{name}.json", "w"), indent=1)
+        result = "passed" if name == "latest" else f"passed:{name}"
     hours = (time.time() - t0) / 3600
     cost = hours * price
     os.makedirs(os.path.dirname(LEDGER), exist_ok=True)
@@ -699,7 +713,8 @@ def cmd_pod(a):
         f.write(f"{NOW.strftime('%Y-%m-%d')},{hours:.2f},{cost:.2f},{INTERVAL},{result}\n")
     ex = getattr(a, "_exam", {})
     tg(f"🧾 انتهت جلسة كرت الشاشة: {hours:.1f} ساعة · {cost:.2f}$ · الصرف هذا الشهر {spent + cost:.2f}$ من {budget:.2f}$\n"
-       + (f"✅ العقل الجديد في طريقه للتداول الورقي (الاختبار: {ex.get('avg', 0):,.2f}$ مقابل الاحتفاظ {ex.get('hold', 0):,.2f}$)"
+       + ((f"✅ العقل الجديد في طريقه للتداول الورقي" if name == "latest" else f"✅ عقل تأكيد ناجح انحفظ باسم {name}")
+          + f" (الاختبار: {ex.get('avg', 0):,.2f}$ مقابل الاحتفاظ {ex.get('hold', 0):,.2f}$)"
           if passed else "💀 ما نجح ولا عقل هالمرة. الكرت ينطفي الحين."))
 
 
