@@ -451,9 +451,32 @@ def seeds_saw_exam():
     return False
 
 
-def evolve_run(sets, run, gens, pop, patience, rng, log):
+def _save_ckpt(path, **st):
+    tmp = path + ".tmp.npz"
+    np.savez(tmp, **{k: (np.array(json.dumps(v)) if k in ("rng", "best_meta") else v) for k, v in st.items()})
+    os.replace(tmp, path)                               # atomic: a crash never leaves half a checkpoint
+
+
+def evolve_run(sets, run, gens, pop, patience, rng, log, ckpt=None):
+    """ckpt: file path. The run saves itself every 50 generations and resumes from there after a restart."""
     n = genome_size()
     rent = rent_per_day(sets)
+    if ckpt and os.path.exists(ckpt):
+        z = np.load(ckpt)
+        meta = json.loads(str(z["best_meta"]))
+        if meta.get("done"):
+            print(f"run {run}: already finished before the restart (checkpoint)", flush=True)
+            return dict(val=meta["val"], g=z["best_g"], gen=meta["gen"])
+        rng.bit_generator.state = json.loads(str(z["rng"]))
+        G, lesson = z["G"], z["lesson"]
+        sigma, best_train, total_dead, extinct_for, start = (float(z["sigma"]), float(z["best_train"]),
+                                                             int(z["total_dead"]), int(z["extinct_for"]), int(z["gen"]))
+        best = dict(val=meta["val"], g=(z["best_g"] if meta["gen"] else None), gen=meta["gen"])
+        lr = 0.5
+        print(f"run {run}: resumed from checkpoint at gen {start}", flush=True)
+        tg(f"♻️ الجولة {run} كمّلت من نقطة الحفظ عند الجيل {start} بدل ما تبدأ من الصفر")
+        return _evolve_loop(sets, run, gens, pop, patience, rng, log, ckpt, n, rent, G, sigma, lesson, lr, best,
+                            best_train, total_dead, extinct_for, start)
     seeds = seed_brains()
     if seeds is not None:                               # continue from brains that already succeeded
         G = seeds[rng.integers(len(seeds), size=pop)] + rng.normal(0, 0.05, (pop, n)).astype(np.float32)
@@ -463,10 +486,23 @@ def evolve_run(sets, run, gens, pop, patience, rng, log):
         G = rng.normal(0, 0.5, (pop, n)).astype(np.float32)
     sigma, lesson, lr = 0.1, np.zeros(n, np.float32), 0.5
     best = dict(val=-np.inf, g=None, gen=0)
-    best_train, total_dead, extinct_for = -np.inf, 0, 0
+    return _evolve_loop(sets, run, gens, pop, patience, rng, log, ckpt, n, rent, G, sigma, lesson, lr, best,
+                        -np.inf, 0, 0, 1)
+
+
+def _evolve_loop(sets, run, gens, pop, patience, rng, log, ckpt, n, rent, G, sigma, lesson, lr, best,
+                 best_train, total_dead, extinct_for, start):
+    def save(next_gen, done=False):
+        if ckpt:
+            os.makedirs(os.path.dirname(ckpt), exist_ok=True)
+            _save_ckpt(ckpt, G=G, lesson=lesson, sigma=sigma, best_train=best_train, total_dead=total_dead,
+                       extinct_for=extinct_for, gen=next_gen, rng=rng.bit_generator.state,
+                       best_g=(best["g"] if best["g"] is not None else np.zeros(n, np.float32)),
+                       best_meta=dict(val=float(best["val"]), gen=int(best["gen"]), done=done))
+    gen = start - 1
     extinction = int(os.environ.get("EXTINCTION", "150"))    # whole population dead this many gens in a row = species extinct
     t_gen = time.time()
-    for gen in range(1, gens + 1):
+    for gen in range(start, gens + 1):
         fit, per, dd = score(G, sets, "tr")
         alive = (per.mean(1) > rent) & (dd < MAX_DD)     # survival rule: beat fees AND pay the rent
         order = np.argsort(-fit)
@@ -526,6 +562,9 @@ def evolve_run(sets, run, gens, pop, patience, rng, log):
             child = child + rng.normal(0, sigma, n).astype(np.float32) * (rng.random(n) < 0.2)
             kids.append(child)
         G = np.concatenate([keep, np.array(kids, np.float32)]).astype(np.float32)
+        if gen % 50 == 0:
+            save(gen + 1)
+    save(gen + 1, done=True)
     print(f"run {run}: {total_dead} brains died in total")
     tg(f"🏁 انتهت الجولة {run} عند الجيل {gen}\n☠️ مات {total_dead} عقل\n🏆 أفضل عقل من الجيل {best['gen']}: {best['val']*100:+.3f}% يوميًا على الشهور المحجوزة")
     return best
@@ -544,10 +583,14 @@ def cmd_evolve(a):
     rng = np.random.default_rng(a.seed)
     winners = []
     start_pool(sets)
-    with open(f"{REPORTS}/evo/log.csv", "w") as log:
-        log.write("run,gen,alive,dead,train_best,heldout_top5,heldout_best,sigma\n")
+    new_log = not getattr(a, "ckpt_tag", None) or not os.path.exists(f"{REPORTS}/evo/log.csv")
+    with open(f"{REPORTS}/evo/log.csv", "w" if new_log else "a") as log:
+        if new_log:
+            log.write("run,gen,alive,dead,train_best,heldout_top5,heldout_best,sigma\n")
         for r in range(1, a.runs + 1):
-            b = evolve_run(sets, r, a.gens, a.pop, a.patience, rng, log)
+            tag = getattr(a, "ckpt_tag", None)
+            ck = f"{STATE}/ckpt/{tag}_{'final' if a.final else 'evo'}_r{r}.npz" if tag else None
+            b = evolve_run(sets, r, a.gens, a.pop, a.patience, rng, log, ckpt=ck)
             np.save(f"{BRAINS}/run{r}.npy", b["g"])
             winners.append((b["val"], r, b))
     stop_pool()
@@ -766,23 +809,46 @@ def cmd_pod(a):
           if passed else "💀 ما نجح ولا عقل هالمرة. الكرت ينطفي الحين."))
 
 
+def _session(mode):
+    """pod progress that survives a restart (needs STATE_DIR on a disk that survives, e.g. a network volume)"""
+    path = f"{STATE}/ckpt/session.json"
+    try:
+        ses = json.load(open(path))
+        if ses.get("mode") == mode and time.time() - ses.get("started", 0) < 24 * 3600:
+            return ses, path
+    except Exception:
+        pass
+    return dict(mode=mode, started=time.time(), seed_base=int(time.time()) % 100000, attempt=0,
+                found=0, tested=0, hours=0.0), path
+
+
 def pod_collect(a, t0, deadline, price, budget, spent):
     """COLLECT=1: keep evolving until the time is used, exam EVERY run's champion, keep every brain that passes
-    as brains/candidate_<n>.npy|json (no re-train on all data: that is done later only for the brain we pick)."""
+    as brains/candidate_<n>.npy|json (no re-train on all data: that is done later only for the brain we pick).
+    Resumes after a pod restart from STATE/ckpt (session + per-run checkpoints + candidates found so far)."""
+    import glob, shutil
     os.makedirs(f"{CODE}/brains", exist_ok=True)
+    ses, ses_path = _session("collect")
+    keep_dir = f"{STATE}/ckpt/candidates"
+    os.makedirs(keep_dir, exist_ok=True)
+    for f in glob.glob(f"{keep_dir}/candidate_*"):     # brains found before a restart go back into the repo
+        shutil.copy(f, f"{CODE}/brains/")
+    hours_before = ses["hours"]
+    if ses["attempt"]:
+        tg(f"♻️ الجلسة كمّلت بعد إعادة التشغيل: {ses['attempt']} محاولات خلصت، ونجح {ses['found']} من {ses['tested']}")
     n = len([f for f in os.listdir(f"{CODE}/brains") if f.startswith("candidate_") and f.endswith(".npy")])
-    found, tested, took, attempt = 0, 0, 0.0, 0
+    found, tested, took, attempt = ses["found"], ses["tested"], 0.0, ses["attempt"]
     target = int(os.environ.get("TARGET", "0"))          # stop once this many brains passed (0 = use all the time)
     while attempt < a.attempts and not (target and found >= target):
         attempt += 1
-        if attempt > 1 and time.time() + 1.2 * took > deadline:
+        if took and time.time() + 1.2 * took > deadline:
             tg(f"⏱️ الوقت ما يكفي لمحاولة {attempt}، أسلّم اللي عندي")
             break
-        if spent + (time.time() - t0) / 3600 * price >= budget:
+        if spent + hours_before * price + (time.time() - t0) / 3600 * price >= budget:
             tg("🛑 الميزانية وصلت حدها، أسلّم اللي عندي")
             break
         t_att = time.time()
-        a.seed, a.final = int(time.time()) % 100000 + attempt, False
+        a.seed, a.final, a.ckpt_tag = ses["seed_base"] + attempt, False, f"{ses['seed_base']}_a{attempt}"
         tg(f"🌱 المحاولة {attempt}: {a.pop} عقل × {a.runs} جولات · لين الحين نجح {found} من {tested}")
         cmd_evolve(a)
         took = time.time() - t_att
@@ -797,8 +863,12 @@ def pod_collect(a, t0, deadline, price, budget, spent):
                                seeded_from=os.environ.get("SEED_BRAINS", ""), exam_contaminated=seeds_saw_exam(),
                                exam=ex),
                           open(f"{CODE}/brains/candidate_{n}.json", "w"), indent=1)
+                for ext in ("npy", "json"):
+                    shutil.copy(f"{CODE}/brains/candidate_{n}.{ext}", keep_dir)
                 tg(f"✅ عقل ناجح رقم {n}: 1,000$ ← {ex['avg']:,.2f}$ (الاحتفاظ {ex['hold']:,.2f}$) · ربح في {ex['wins']} من {ex['coins']}")
-    hours = (time.time() - t0) / 3600
+        ses.update(attempt=attempt, found=found, tested=tested, hours=hours_before + (time.time() - t0) / 3600)
+        json.dump(ses, open(ses_path, "w"))
+    hours = hours_before + (time.time() - t0) / 3600
     cost = hours * price
     os.makedirs(os.path.dirname(LEDGER), exist_ok=True)
     new = not os.path.exists(LEDGER)
@@ -806,6 +876,7 @@ def pod_collect(a, t0, deadline, price, budget, spent):
         if new:
             f.write("date,hours,cost,interval,result\n")
         f.write(f"{NOW.strftime('%Y-%m-%d')},{hours:.2f},{cost:.2f},{INTERVAL},collected:{found}/{tested}\n")
+    shutil.rmtree(f"{STATE}/ckpt", ignore_errors=True)    # session delivered: next pod starts fresh
     tg(f"🧾 انتهت جلسة الجمع: {hours:.1f} ساعة · {cost:.2f}$ · نجح {found} عقل من {tested} في الاختبار النهائي")
 
 

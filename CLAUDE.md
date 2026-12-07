@@ -55,6 +55,10 @@ Commands: `download | evolve [--final] | test | paper | auto | pod`.
   COLLECT=1 (`pod_collect`): evolve attempt after attempt until the time guard/budget/--attempts,
   exam EVERY run's champion (brains/run<r>.npy), keep each pass as brains/candidate_<n>.npy|json
   (no final re-train; re-train only the brain we pick). Ledger result `collected:found/tested`.
+  Resumable: every run checkpoints to $STATE/ckpt every 50 gens (atomic .npz incl. rng state);
+  collect keeps session.json (seed_base, attempt, found, tested, hours) + candidates copy there.
+  After a pod restart it resumes; on delivery $STATE/ckpt is deleted. Only useful when STATE_DIR
+  (/workspace/state) is on a RunPod network volume; run.sh + start command are restart-safe.
 - `paper` (Railway): uses repo `brains/latest.npy` first (delivered by the pod), else local
   final/best; waits if none. A new brain starts a fresh fake $1,000 account. Checks right after
   each candle closes. Only `paper`/`auto` poll Telegram (two pollers on one bot conflict).
