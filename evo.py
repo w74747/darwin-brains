@@ -568,6 +568,12 @@ def brain_for_paper():
     return None
 
 
+def brain_identity(f):
+    """same file content = same brain, even after a redeploy rewrites the file (new file time)"""
+    import hashlib
+    return f"{os.path.basename(f)}:{hashlib.sha256(open(f, 'rb').read()).hexdigest()[:16]}"
+
+
 def cmd_paper(a):
     f = brain_for_paper()
     if not f:
@@ -577,10 +583,12 @@ def cmd_paper(a):
             time.sleep(600)
         f = brain_for_paper()
     g = np.load(f)[None]
-    brain_id = f"{os.path.basename(f)}:{int(os.path.getmtime(f))}:{float(np.abs(g).sum()):.4f}"
+    brain_id = brain_identity(f)
     state_f = f"{REPORTS}/paper_state.json"
     os.makedirs(REPORTS, exist_ok=True)
     st = json.load(open(state_f)) if os.path.exists(state_f) else None
+    if st and str(st.get("brain", "")).count(":") == 2 and st["brain"].endswith(f"{float(np.abs(g).sum()):.4f}"):
+        st["brain"] = brain_id                          # old id format (had the file time): same brain, keep account
     if st and st.get("brain") != brain_id:             # a new brain arrived: fresh fake $1,000
         tg(f"🧠 عقل جديد استلم التداول الورقي ({os.path.basename(f)}). الحساب القديم انتهى عند "
            f"{st.get('last_equity', 1000):,.2f}$، ويبدأ حساب جديد بـ 1,000$.")
