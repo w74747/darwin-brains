@@ -30,7 +30,8 @@ Commands: `download | evolve [--final] | test | paper | auto | pod`.
   (spot, long-only). Fee 0.1% per side. Population evaluated vectorised in batches of 25 (np.matmul, in-place ops); coins scored in
   parallel processes (fork Pool, `WORKERS` env, default = CPU count) with BLAS pinned to 1 thread
   (multi-threaded BLAS made Railway ~2 min/gen instead of seconds). Progress lines show s/gen.
-- Survival (`evolve_run`): alive = mean daily return > 0 AND max drawdown < MAX_DD (0.35).
+- Survival (`evolve_run`): alive = mean daily return > rent AND max drawdown < MAX_DD (0.35) AND
+  activity >= MIN_TRADES_DAY (0.05 position changes/day/coin): idle 'always cash' brains die.
   Score = mean - std of daily return across coins. Top 10% survivors kept; children = uniform
   crossover of survivors + accumulated "lesson" (survivors mean - dead mean) + adaptive Gaussian
   mutation. All dead -> restart from best-ever, lesson kept. Best brain chosen on HELD-OUT score.
@@ -41,7 +42,9 @@ Commands: `download | evolve [--final] | test | paper | auto | pod`.
   its children are optimistic; candidate json records exam_contaminated. The pod now also keeps
   brains/<name>_exam.npy (the brain that sat the exam, clean) for future clean seeding.
   Live paper trading is the real judge for seeded brains.
-- Exam (`cmd_test`): pass = average equity > $1,000 AND profitable on > half the coins.
+- Exam (`cmd_test`): pass = average equity > $1,000 + RENT AND profitable on > half the coins AND
+  average trades per coin >= MIN_EXAM_TRADES (6). Finding 2026-12-07: with 0.1% spot fees on 5m
+  candles evolution converged on brains that never trade (live paper brain: 0 trades in 6.5 h).
 - GPU: `torch_backend()` is used automatically when CUDA exists (or BACKEND=torch); it must
   match the numpy scorer (tested). BACKEND=numpy forces CPU.
 - `pod` (RunPod, via `runpod/run.sh`): monthly budget check from the committed ledger
