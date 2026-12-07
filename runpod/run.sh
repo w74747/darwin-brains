@@ -42,14 +42,8 @@ pip install -q numpy pandas
 
 python -u evo.py pod ${EVO_ARGS:-}
 
-# deliver: the cost ledger always, the brain only if one passed the exam
-git config user.name "darwin-brains pod"
-git config user.email "w74747@users.noreply.github.com"
+# deliver: the cost ledger always, the brain(s) only if one passed the exam
 B="${BRAIN_NAME:-latest}"
-git add ledger/ "brains/$B.npy" "brains/$B.json" 2>/dev/null
-git add brains/candidate_*.npy brains/candidate_*.json "brains/${B}_exam.npy" 2>/dev/null
-if ! git diff --cached --quiet; then
-  msg="ledger"; git diff --cached --quiet -- brains || msg="ledger + new brain ($B)"
-  git commit -q -m "[pod] $(date -u +%F) evolution session: $msg"
-  for i in 1 2 3; do git pull -q --rebase origin "$BR" && git push -q origin "HEAD:$BR" && break; sleep 5; done
-fi
+msg="ledger"; ls brains/candidate_*.npy >/dev/null 2>&1 && msg="ledger + candidate brains"
+[ -n "$(git status --porcelain -- "brains/$B.npy")" ] && msg="ledger + new brain ($B)"
+BRANCH="$BR" bash runpod/deliver.sh "[pod] $(date -u +%F) evolution session: $msg"
