@@ -2,6 +2,7 @@ data/
 brains/*
 !brains/latest.npy
 !brains/latest.json
+!brains/*_exam.npy
 !brains/candidate.npy
 !brains/candidate.json
 !brains/candidate_*.npy
