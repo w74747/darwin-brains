@@ -314,11 +314,16 @@ def prep_train(coins, final=False):
 def _coin_score(d, G, key):
     """daily mean log-return and max drawdown of every brain on one coin"""
     # brains are evaluated in small batches so memory stays low
-    p = np.concatenate([pnl_bars(think(G[i:i + 25], d["X"]), d["nxt"])[:, d[key]]
-                        for i in range(0, len(G), 25)])
+    ps, trades = [], []
+    for i in range(0, len(G), 25):
+        pos = think(G[i:i + 25], d["X"])
+        ps.append(pnl_bars(pos, d["nxt"])[:, d[key]])
+        trades.append(np.abs(np.diff(pos, axis=1, prepend=0))[:, d[key]].sum(1))
+    p = np.concatenate(ps)
     eq = np.cumsum(p, 1)
     dd = 1 - np.exp((eq - np.maximum.accumulate(np.maximum(eq, 0), 1)).min(1))
-    return p.sum(1) / (p.shape[1] / BARS_PER_DAY), dd
+    days = p.shape[1] / BARS_PER_DAY
+    return p.sum(1) / days, dd, np.concatenate(trades) / days
 
 
 # ---- GPU backend (PyTorch). Used automatically when a CUDA GPU is present (RunPod), or BACKEND=torch.
@@ -354,7 +359,7 @@ def _coin_score_torch(d, G, key):
     chunk = max(1, int(3e8 // (T * HIDDEN[0])))          # brains per batch, sized to fit GPU memory
     Gt = torch.as_tensor(G, device=dev)
     fee = math.log1p(-FEE)
-    pers, dds = [], []
+    pers, dds, acts = [], [], []
     with torch.no_grad():
         for i in range(0, len(G), chunk):
             layers = unpack(Gt[i:i + chunk])
@@ -370,7 +375,8 @@ def _coin_score_torch(d, G, key):
             peak = torch.cummax(torch.clamp(eq, min=0), 1).values
             dds.append((1 - torch.exp((eq - peak).min(1).values)).cpu().numpy())
             pers.append((p.sum(1) / (p.shape[1] / BARS_PER_DAY)).cpu().numpy())
-    return np.concatenate(pers), np.concatenate(dds)
+            acts.append((chg[:, m].sum(1) / (p.shape[1] / BARS_PER_DAY)).cpu().numpy())
+    return np.concatenate(pers), np.concatenate(dds), np.concatenate(acts)
 
 
 _SETS, _POOL = None, None
@@ -400,8 +406,13 @@ def stop_pool():
     _SETS, _POOL = None, None
 
 
+MIN_TRADES_DAY = float(os.environ.get("MIN_TRADES_DAY", "0.05"))   # a brain that never trades is not skilled, just idle
+LAST_ACTIVITY = None                                    # trades per day per brain (mean over coins) of the last score()
+
+
 def score(G, sets, key):
     """per coin: daily mean log-return and max drawdown -> robust score: mean - std across coins"""
+    global LAST_ACTIVITY
     if torch_backend():
         res = [_coin_score_torch(d, G, key) for d in sets]
     elif _POOL is not None and sets is _SETS:
@@ -410,6 +421,7 @@ def score(G, sets, key):
         res = [_coin_score(d, G, key) for d in sets]
     per = np.stack([r[0] for r in res], 1)               # (P, coins)
     dds = np.stack([r[1] for r in res], 1)
+    LAST_ACTIVITY = np.stack([r[2] for r in res], 1).mean(1)
     return per.mean(1) - per.std(1), per, dds.max(1)
 
 
@@ -504,7 +516,8 @@ def _evolve_loop(sets, run, gens, pop, patience, rng, log, ckpt, n, rent, G, sig
     t_gen = time.time()
     for gen in range(start, gens + 1):
         fit, per, dd = score(G, sets, "tr")
-        alive = (per.mean(1) > rent) & (dd < MAX_DD)     # survival rule: beat fees AND pay the rent
+        active = LAST_ACTIVITY >= MIN_TRADES_DAY
+        alive = (per.mean(1) > rent) & (dd < MAX_DD) & active   # survival: beat fees, pay the rent AND actually trade
         order = np.argsort(-fit)
         G, fit, alive = G[order], fit[order], alive[order]
         n_alive = int(alive.sum())
@@ -623,7 +636,10 @@ def cmd_test(a, brain=None, quiet=False):
     lines.append(f"\naverage   bot ${np.mean(finals):>10,.2f}   hold ${np.mean(holds):>10,.2f}")
     lines.append(f"best brain on last {TEST_MONTHS} months ({a.coins[best]}): $1,000 -> ${finals[best]:,.2f}")
     wins = sum(f > 1000 for f in finals)
-    passed = np.mean(finals) > 1000 + RENT and wins > len(finals) / 2
+    avg_trades = np.mean([v[2] for v in per_coin.values()])
+    min_exam = float(os.environ.get("MIN_EXAM_TRADES", "6"))
+    passed = np.mean(finals) > 1000 + RENT and wins > len(finals) / 2 and avg_trades >= min_exam
+    lines.append(f"average trades per coin {avg_trades:.1f} (needs >= {min_exam:g}: an idle brain is not a skilled one)")
     lines.append(f"profitable on {wins}/{len(finals)} coins, needs average > ${1000 + RENT:,.2f} (rent ${RENT:g})"
                  f"  ->  {'PASSED' if passed else 'FAILED (this brain dies)'}")
     out = "\n".join(lines)
@@ -634,6 +650,7 @@ def cmd_test(a, brain=None, quiet=False):
            + f"\nربح في {wins} من {len(finals)} عملة" + (f" · الإيجار المطلوب: {RENT:g}$" if RENT else ""))
     open(f"{REPORTS}/test_last_{TEST_MONTHS}m.txt", "w").write(out + "\n")
     a._exam = dict(avg=float(np.mean(finals)), hold=float(np.mean(holds)), wins=int(wins), coins=len(finals),
+                   avg_trades=float(avg_trades),
                    per_coin=per_coin)                   # coin: [bot $, hold $, trades]
     return passed
 

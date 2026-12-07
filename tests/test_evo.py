@@ -202,3 +202,25 @@ def test_run_resumes_from_checkpoint_after_a_crash(evo, monkeypatch, tmp_path):
     assert best["g"] is not None and best["gen"] <= 80
     again = evo.evolve_run(sets, 1, 80, 8, 1000, np.random.default_rng(5), io.StringIO(), ckpt=ck)
     assert again["val"] == best["val"]                    # a finished run is not redone
+
+
+def test_idle_brain_counts_zero_trades(evo):
+    sets = evo.prep_train(["AAAUSDT"])
+    G = np.zeros((2, evo.genome_size()), np.float32)
+    G[0, -1] = -5.0                                         # output bias far below 0: never buys
+    G[1] = np.random.default_rng(4).normal(0, 0.5, evo.genome_size())
+    evo.score(G, sets, "tr")
+    assert evo.LAST_ACTIVITY[0] == 0 and evo.LAST_ACTIVITY[1] > 0
+
+
+def test_torch_activity_matches_numpy(evo):
+    torch = pytest.importorskip("torch")
+    sets = evo.prep_train(["AAAUSDT"])
+    G = np.random.default_rng(6).normal(0, 0.5, (6, evo.genome_size())).astype(np.float32)
+    evo.score(G, sets, "tr"); a_np = evo.LAST_ACTIVITY.copy()
+    evo._TORCH = (torch, "cpu")
+    try:
+        evo.score(G, sets, "tr")
+    finally:
+        evo._TORCH = False
+    assert np.allclose(a_np, evo.LAST_ACTIVITY, atol=1e-6)
