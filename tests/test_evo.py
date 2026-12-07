@@ -123,8 +123,15 @@ def test_budget_ledger(evo, monkeypatch, tmp_path):
     assert evo.month_spend() == 0
     month = evo.NOW.strftime("%Y-%m")
     (tmp_path / "spend.csv").write_text(f"date,hours,cost,interval,result\n{month}-01,2,0.68,5m,failed\n"
-                                        f"{month}-02,3,1.02,5m,passed\n2000-01-01,9,9,5m,failed\n")
-    assert np.isclose(evo.month_spend(), 1.70)
+                                        f"{month}-02,3,1.02,5m,passed\n2000-01-01,9,9,5m,failed\n"
+                                        f"{month}-03,1,0.50,5m,stopped (by hand, stuck)\nbroken\n")
+    assert np.isclose(evo.month_spend(), 2.20)      # a comma in a note or a broken line must not crash a pod
+
+
+def test_repo_ledger_parses():
+    import csv
+    rows = list(csv.reader(open(os.path.join(os.path.dirname(__file__), "..", "ledger", "spend.csv"))))
+    assert rows and all(len(r) == len(rows[0]) for r in rows)
 
 
 def test_parallel_bulk_download_keeps_month_order(monkeypatch):

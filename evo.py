@@ -757,8 +757,16 @@ LEDGER = os.path.join(CODE, "ledger", "spend.csv")      # committed to the repo:
 def month_spend():
     if not os.path.exists(LEDGER):
         return 0.0
-    df = pd.read_csv(LEDGER)
-    return float(df[df.date.str[:7] == NOW.strftime("%Y-%m")].cost.sum())
+    import csv                                         # tolerant: a note with a comma must never stop a session
+    month, total = NOW.strftime("%Y-%m"), 0.0
+    with open(LEDGER, newline="") as f:
+        for row in csv.reader(f):
+            try:
+                if row[0][:7] == month:
+                    total += float(row[2])
+            except (IndexError, ValueError):            # header or a broken line
+                pass
+    return total
 
 
 def cmd_pod(a):

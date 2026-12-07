@@ -20,6 +20,7 @@
 #   TARGET     4        with COLLECT: stop once this many brains passed
 #   COLLECT    1        keep every brain that passes as brains/candidate_<n> (use --attempts 20)
 #   BRAIN_NAME latest   "candidate" for a confirmation run (paper trading keeps its brain)
+#   BRANCH     main     run (and deliver to) another branch, e.g. a fix waiting for review
 #   EVO_ARGS            extra flags for evo.py pod, e.g. "--pop 200 --attempts 2"
 set -uo pipefail
 
@@ -34,7 +35,8 @@ trap stop_pod EXIT                                        # always: success, fai
 export POD_START="$(date +%s)" STATE_DIR=/workspace/state PYTHONUNBUFFERED=1
 cd /workspace
 REPO="https://x-access-token:${GITHUB_TOKEN}@github.com/w74747/darwin-brains"
-if [ -d repo/.git ]; then git -C repo remote set-url origin "$REPO"; git -C repo fetch -q --depth 1 origin main && git -C repo reset -q --hard origin/main; else git clone -q --depth 1 "$REPO" repo; fi
+BR="${BRANCH:-main}"                                      # BRANCH env: run a fix before it is merged
+if [ -d repo/.git ]; then git -C repo remote set-url origin "$REPO"; git -C repo fetch -q --depth 1 origin "$BR" && git -C repo checkout -q -B "$BR" FETCH_HEAD; else git clone -q --depth 1 -b "$BR" "$REPO" repo; fi
 cd repo
 pip install -q numpy pandas
 
@@ -49,5 +51,5 @@ git add brains/candidate_*.npy brains/candidate_*.json "brains/${B}_exam.npy" 2>
 if ! git diff --cached --quiet; then
   msg="ledger"; git diff --cached --quiet -- brains || msg="ledger + new brain ($B)"
   git commit -q -m "[pod] $(date -u +%F) evolution session: $msg"
-  for i in 1 2 3; do git pull -q --rebase && git push -q && break; sleep 5; done
+  for i in 1 2 3; do git pull -q --rebase origin "$BR" && git push -q origin "HEAD:$BR" && break; sleep 5; done
 fi

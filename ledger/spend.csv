@@ -1,3 +1,3 @@
 date,hours,cost,interval,result
 2026-12-07,2.26,1.65,5m,passed
-2026-12-07,2.18,1.31,5m,terminated:collect 0/3 (no extinction rule, stuck runs)
+2026-12-07,2.18,1.31,5m,terminated:collect 0/3 (no extinction rule; stuck runs)
