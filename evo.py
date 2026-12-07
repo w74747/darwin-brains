@@ -735,7 +735,8 @@ def pod_collect(a, t0, deadline, price, budget, spent):
     os.makedirs(f"{CODE}/brains", exist_ok=True)
     n = len([f for f in os.listdir(f"{CODE}/brains") if f.startswith("candidate_") and f.endswith(".npy")])
     found, tested, took, attempt = 0, 0, 0.0, 0
-    while attempt < a.attempts:
+    target = int(os.environ.get("TARGET", "0"))          # stop once this many brains passed (0 = use all the time)
+    while attempt < a.attempts and not (target and found >= target):
         attempt += 1
         if attempt > 1 and time.time() + 1.2 * took > deadline:
             tg(f"⏱️ الوقت ما يكفي لمحاولة {attempt}، أسلّم اللي عندي")

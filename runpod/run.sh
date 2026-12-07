@@ -12,6 +12,7 @@
 #   INTERVAL   5m       candle size
 #   FEE        0.001    fee per side
 #   MAX_HOURS  6        hard stop
+#   TARGET     4        with COLLECT: stop once this many brains passed
 #   COLLECT    1        keep every brain that passes as brains/candidate_<n> (use --attempts 20)
 #   BRAIN_NAME latest   "candidate" for a confirmation run (paper trading keeps its brain)
 #   EVO_ARGS            extra flags for evo.py pod, e.g. "--pop 200 --attempts 2"
