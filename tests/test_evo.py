@@ -125,3 +125,25 @@ def test_budget_ledger(evo, monkeypatch, tmp_path):
     (tmp_path / "spend.csv").write_text(f"date,hours,cost,interval,result\n{month}-01,2,0.68,5m,failed\n"
                                         f"{month}-02,3,1.02,5m,passed\n2000-01-01,9,9,5m,failed\n")
     assert np.isclose(evo.month_spend(), 1.70)
+
+
+def test_parallel_bulk_download_keeps_month_order(monkeypatch):
+    import io, zipfile, urllib.request, urllib.error, evo as m
+
+    def fake_urlopen(url, timeout=60):
+        month = url.rsplit("-", 2)[-2] + "-" + url.rsplit("-", 1)[-1][:2]   # e.g. 2020-03
+        if month < "2020-03":                                  # not listed yet -> 404
+            raise urllib.error.HTTPError(url, 404, "nf", None, None)
+        t = int(pd.Timestamp(month + "-01", tz="UTC").timestamp() * 1000)
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr("x.csv", f"{t},1,1,1,1,1,{t + 299999},0,0,0,0,0\n")
+        class R(io.BytesIO):
+            def __enter__(self): return self
+            def __exit__(self, *a): pass
+        return R(buf.getvalue())
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    df = m.fetch_bulk("BTCUSDT", m.ms("2020-01-01"))
+    assert df.t.is_monotonic_increasing and len(df) > 50
+    assert pd.Timestamp(df.t.iloc[0], unit="ms").strftime("%Y-%m") == "2020-03"

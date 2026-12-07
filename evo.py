@@ -168,20 +168,33 @@ def parse_bulk(raw):
     return df
 
 
+def _fetch_month(url):
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as r:
+                return parse_bulk(r.read())
+        except urllib.error.HTTPError as e:
+            if e.code == 404:                           # coin not listed yet that month
+                return None
+            if attempt == 2:
+                raise
+        except (urllib.error.URLError, TimeoutError, ConnectionError):
+            if attempt == 2:
+                raise
+        time.sleep(2 * (attempt + 1))
+
+
 def fetch_bulk(symbol, start_ms):
-    """all full months from start_ms to last month, as zips (much faster than the API for 5m/1m)"""
-    parts = []
+    """all full months from start_ms to last month, as zips, 8 months at a time (~10x faster)"""
+    from concurrent.futures import ThreadPoolExecutor
+    months = []
     m = pd.Timestamp(start_ms, unit="ms").to_period("M")
     last = (pd.Timestamp(NOW.replace(tzinfo=None)) - pd.DateOffset(months=1)).to_period("M")
     while m <= last:
-        url = f"{BULK}/{symbol}/{INTERVAL}/{symbol}-{INTERVAL}-{m}.zip"
-        try:
-            with urllib.request.urlopen(url, timeout=60) as r:
-                parts.append(parse_bulk(r.read()))
-        except urllib.error.HTTPError as e:
-            if e.code != 404:                           # 404 = coin not listed yet that month
-                raise
+        months.append(f"{BULK}/{symbol}/{INTERVAL}/{symbol}-{INTERVAL}-{m}.zip")
         m += 1
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        parts = [p for p in ex.map(_fetch_month, months) if p is not None]   # map keeps month order
     return pd.concat(parts) if parts else pd.DataFrame(columns=["t", "o", "h", "l", "c", "v", "ct"])
 
 

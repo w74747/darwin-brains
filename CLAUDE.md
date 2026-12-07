@@ -18,7 +18,8 @@ Commands: `download | evolve [--final] | test | paper | auto | pod`.
   scaled by BAR_VOL; daily figures use BARS_PER_DAY. 1h data files keep the old name `SYM.csv`,
   others are `SYM_5m.csv`.
 - Data: Binance public klines, no API key: full months from https://data.binance.vision monthly
-  zips (timestamps in microseconds from 2025 are normalised), the rest from
+  zips fetched 8 months in parallel with retries (timestamps in microseconds from 2025 are
+  normalised), the rest from
   https://data-api.binance.vision. 12 USDT pairs, 2020-01-01 -> today, incremental refresh.
 - Costs: `FEE` env per side (default 0.001 = spot 0.1%). `RENT` env ($): a brain survives only if
   its daily return beats the rent spread over the training days, and the exam needs average
@@ -57,6 +58,15 @@ service `evolution` (c396ab91-7f5b-4105-ad42-bc79f9fb9b3e), region europe-west4 
 Binance US block), start `python -u evo.py auto`, restart ALWAYS, volume `/data`,
 vars STATE_DIR=/data, PYTHONUNBUFFERED=1, TELEGRAM_BOT_TOKEN (set by Abdullah only).
 Push to main auto-deploys and restarts `auto` (data on the volume is kept).
+
+## Permissions (granted by Abdullah, 2026-12-07)
+Full trust to do what is needed for the goal. Through the built-in browser (desktop app must be
+open, RunPod signed in) Claude may start, stop, terminate and switch RunPod pods: cheapest
+available GPU on the PyTorch template (CUDA 13.2 tag worked; 12.8 gave "no instances"), with
+overrides = start command from README/run.sh and env GITHUB_TOKEN/TELEGRAM_BOT_TOKEN as
+`{{ RUNPOD_SECRET_github_token|telegram_token }}`, TELEGRAM_CHAT_ID=1619407052, GPU_PRICE=<price>,
+BUDGET=15, RENT=2, INTERVAL=5m, MAX_HOURS=8. Never add credit, exceed BUDGET, touch secret values
+or trade real money. Report every start/stop with reason and cost.
 
 ## Rules (do not break)
 - Paper trading only. Never add exchange API keys, order placement or real-money code
