@@ -108,7 +108,7 @@ open, RunPod signed in) Claude may start, stop, terminate and switch RunPod pods
 available GPU on the PyTorch template (CUDA 13.2 tag worked; 12.8 gave "no instances"), with
 overrides = start command from README/run.sh and env GITHUB_TOKEN/TELEGRAM_BOT_TOKEN as
 `{{ RUNPOD_SECRET_github_token|telegram_token }}`, TELEGRAM_CHAT_ID=1619407052, GPU_PRICE=<price>,
-BUDGET=15, RENT=2, INTERVAL=5m, MAX_HOURS=8. Never add credit, exceed BUDGET, touch secret values
+BUDGET=25 (raised from 15 by Abdullah 2026-12-08; he tops up the RunPod balance himself), RENT=2, MAX_HOURS=2-4. Never add credit, exceed BUDGET, touch secret values
 or trade real money. Report every start/stop with reason and cost.
 
 ## Rules (do not break)
