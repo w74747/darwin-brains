@@ -1,0 +1,4 @@
+date,hours,cost,interval,result
+2026-12-08,0.58,0.35,5m,terminated:darwin-forex-3 env overrides not applied (ran crypto 5m on main)
+2026-12-08,0.87,0.52,15m,terminated:darwin-forex-4 idle 50 min (no output)
+2026-12-08,0.92,0.55,1h,terminated:darwin-forex-5 stuck in Dukascopy download 55 min
