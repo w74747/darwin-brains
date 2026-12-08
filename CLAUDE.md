@@ -80,6 +80,13 @@ Commands: `download | evolve [--final] | test | paper | auto | pod`.
   REG * mean(w^2) on train AND held-out fitness (against memorising). TEST_MONTHS env (default 6): train on
   2020 -> before the exam window. MONTH_RULE (default on): exam also needs > half of the exam months
   profitable (exam json has months{}). config()/json carry hidden; tournament groups and workers use it.
+- MARKET=forex: instruments EURUSD GBPUSD USDJPY EURJPY GBPJPY XAUUSD (FX_FEE = cost per side from typical
+  spread + commission, per pair; sets carry fee). Data from Dukascopy datafeed (free, no key): hour candles per
+  month (>=1h) or minute candles per day (<1h), bi5 = LZMA '>5if' (secs from base, open, close, low, high as
+  int / FX_POINT, volume); flat zero-volume candles dropped; fx_scale() sanity-checks the price scale.
+  Files data/FX_<sym>_<interval>.csv. VOL_HOUR 0.1% (vs crypto 1%) scales inputs. REF=EURUSD as market input,
+  GBPUSD as 2nd. v3 not allowed (no buy/sell split, no funding). config()["assets"]; forex brains are kept
+  out of the tournament until a live forex feed exists (e.g. OANDA demo API key set by Abdullah).
 - MIXED=1: the trading style is in the genes (2 extra genes): candle size from MIX_INTERVALS
   (default 15m,1h,4h) x market (spot long-only FEE, or futures long/short FUT_FEE=0.0005). Population is
   scored per style (score() takes {style: sets}); children inherit the style, 5% re-draw it; the exam

@@ -538,3 +538,55 @@ def test_tournament_group_carries_brain_size(tmp_path, monkeypatch):
         (tmp_path / "brains" / f"{name}.json").write_text(json.dumps(meta))
     g = m.tour_groups(m.tour_brains())
     assert sorted(g) == ["4h_v1_l_0.001", "4h_v1_l_0.001_h64x32"]
+
+
+# ---- forex (Dukascopy)
+def test_duka_parser_and_resample(monkeypatch):
+    import lzma, struct, evo as m
+    base = 1735689600000                                     # 2025-01-01 00:00 UTC
+    rows = b"".join(struct.pack(">5if", 60 * i, 108000 + i, 108001 + i, 107990 + i, 108010 + i, 1.5 if i != 3 else 0.0)
+                    for i in range(30))
+    df = m.parse_duka(lzma.compress(rows, format=lzma.FORMAT_ALONE), base, 1e5)
+    assert len(df) == 30 and df.t.iloc[1] == base + 60_000 and np.isclose(df.o.iloc[0], 1.08)
+    assert np.isclose(df.c.iloc[0], 1.08001) and np.isclose(df.h.iloc[0], 1.0801)
+    monkeypatch.setattr(m, "BAR_MS", 15 * 60_000)
+    out = m.fx_resample(df)
+    assert list(out.columns) == m.KCOLS and len(out) == 2   # 30 minutes -> two 15m candles
+    assert np.isclose(out.o.iloc[0], 1.08) and np.isclose(out.c.iloc[0], 1.08015)   # last of the first 15
+    assert np.isclose(out.v.iloc[0], 1.5 * 14)              # the zero-volume filler candle is dropped
+
+
+def test_forex_mode_settings(monkeypatch, tmp_path):
+    monkeypatch.setenv("MARKET", "forex")
+    monkeypatch.setenv("STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("INTERVAL", "15m")
+    import evo as m
+    m = importlib.reload(m)
+    try:
+        assert m.COINS[0] == "EURUSD" and "XAUUSD" in m.COINS and m.REF == "EURUSD"
+        assert m.data_path("GBPJPY").endswith("FX_GBPJPY_15m.csv")
+        assert m.fee_of("GBPJPY") > m.fee_of("EURUSD") and m.fee_of("EURUSD") < m.FEE / 10
+        assert np.isclose(m.BAR_VOL, 0.001 * 0.5) and m.config()["assets"] == "forex"
+    finally:
+        monkeypatch.delenv("MARKET")
+        importlib.reload(m)
+
+
+def test_forex_rejects_v3(monkeypatch, tmp_path):
+    monkeypatch.setenv("MARKET", "forex"); monkeypatch.setenv("FEATURES", "v3")
+    monkeypatch.setenv("STATE_DIR", str(tmp_path))
+    import evo as m
+    with pytest.raises(SystemExit):
+        importlib.reload(m)
+    monkeypatch.delenv("MARKET"); monkeypatch.delenv("FEATURES")
+    importlib.reload(m)
+
+
+def test_fx_scale_fixes_point_size():
+    import evo as m
+    df = pd.DataFrame(dict(t=[0, 1], o=[26.5, 26.6], h=[26.7, 26.7], l=[26.4, 26.5], c=[26.6, 26.6], v=[1.0, 1.0],
+                           ct=[1, 2], qv=[1, 1], n=[1, 1], tb=[0.5, 0.5]))
+    out = m.fx_scale("XAUUSD", df.copy())
+    assert np.isclose(out.c.iloc[0], 2660)
+    with pytest.raises(SystemExit):
+        m.fx_scale("EURUSD", df.assign(c=[7.0, 7.0]))
