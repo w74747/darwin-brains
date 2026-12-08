@@ -13,7 +13,7 @@ Brain Lab: evolve neural-network trading brains (no monkey test).
 Requires: numpy, pandas   (pip install numpy pandas). Optional: torch (GPU evolution, used automatically)
 Simulation only. Not financial advice.
 """
-import argparse, io, json, math, os, sys, threading, time, urllib.parse, urllib.request, zipfile
+import argparse, subprocess, io, json, math, os, sys, threading, time, urllib.parse, urllib.request, zipfile
 
 # one math thread per process: many threads fighting over tiny matrices made Railway ~30x slower.
 # Speed comes from evaluating coins in parallel processes instead (see score()).
@@ -757,8 +757,16 @@ LEDGER = os.path.join(CODE, "ledger", "spend.csv")      # committed to the repo:
 def month_spend():
     if not os.path.exists(LEDGER):
         return 0.0
-    df = pd.read_csv(LEDGER)
-    return float(df[df.date.str[:7] == NOW.strftime("%Y-%m")].cost.sum())
+    import csv                                         # tolerant: a note with a comma must never stop a session
+    month, total = NOW.strftime("%Y-%m"), 0.0
+    with open(LEDGER, newline="") as f:
+        for row in csv.reader(f):
+            try:
+                if row[0][:7] == month:
+                    total += float(row[2])
+            except (IndexError, ValueError):            # header or a broken line
+                pass
+    return total
 
 
 def cmd_pod(a):
@@ -826,6 +834,14 @@ def cmd_pod(a):
           if passed else "💀 ما نجح ولا عقل هالمرة. الكرت ينطفي الحين."))
 
 
+def deliver_now(msg):
+    """on a pod: push a passing brain to GitHub right away, so nothing found is lost if the pod dies later"""
+    script = os.path.join(CODE, "runpod", "deliver.sh")
+    if os.environ.get("RUNPOD_POD_ID") and os.path.exists(script):
+        r = subprocess.run(["bash", script, msg], cwd=CODE)
+        print(f"deliver: {'ok' if r.returncode == 0 else 'FAILED'} ({msg})", flush=True)
+
+
 def _session(mode):
     """pod progress that survives a restart (needs STATE_DIR on a disk that survives, e.g. a network volume)"""
     path = f"{STATE}/ckpt/session.json"
@@ -883,6 +899,7 @@ def pod_collect(a, t0, deadline, price, budget, spent):
                 for ext in ("npy", "json"):
                     shutil.copy(f"{CODE}/brains/candidate_{n}.{ext}", keep_dir)
                 tg(f"✅ عقل ناجح رقم {n}: 1,000$ ← {ex['avg']:,.2f}$ (الاحتفاظ {ex['hold']:,.2f}$) · ربح في {ex['wins']} من {ex['coins']}")
+                deliver_now(f"[pod] candidate brain {n} passed the exam")
         ses.update(attempt=attempt, found=found, tested=tested, hours=hours_before + (time.time() - t0) / 3600)
         json.dump(ses, open(ses_path, "w"))
     hours = hours_before + (time.time() - t0) / 3600

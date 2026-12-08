@@ -123,8 +123,15 @@ def test_budget_ledger(evo, monkeypatch, tmp_path):
     assert evo.month_spend() == 0
     month = evo.NOW.strftime("%Y-%m")
     (tmp_path / "spend.csv").write_text(f"date,hours,cost,interval,result\n{month}-01,2,0.68,5m,failed\n"
-                                        f"{month}-02,3,1.02,5m,passed\n2000-01-01,9,9,5m,failed\n")
-    assert np.isclose(evo.month_spend(), 1.70)
+                                        f"{month}-02,3,1.02,5m,passed\n2000-01-01,9,9,5m,failed\n"
+                                        f"{month}-03,1,0.50,5m,stopped (by hand, stuck)\nbroken\n")
+    assert np.isclose(evo.month_spend(), 2.20)      # a comma in a note or a broken line must not crash a pod
+
+
+def test_repo_ledger_parses():
+    import csv
+    rows = list(csv.reader(open(os.path.join(os.path.dirname(__file__), "..", "ledger", "spend.csv"))))
+    assert rows and all(len(r) == len(rows[0]) for r in rows)
 
 
 def test_parallel_bulk_download_keeps_month_order(monkeypatch):
@@ -224,3 +231,29 @@ def test_torch_activity_matches_numpy(evo):
     finally:
         evo._TORCH = False
     assert np.allclose(a_np, evo.LAST_ACTIVITY, atol=1e-6)
+
+
+def test_deliver_pushes_candidates_even_if_a_brain_file_is_missing(tmp_path):
+    """2026-12-08: a missing latest_exam.npy made `git add` fail and 5 passing brains never reached GitHub"""
+    import shutil, subprocess
+    root = os.path.join(os.path.dirname(__file__), "..")
+    remote, work = tmp_path / "remote.git", tmp_path / "work"
+    run = lambda *c, cwd=work: subprocess.run(c, cwd=cwd, check=True, capture_output=True, text=True).stdout
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(remote)], check=True)
+    run("git", "clone", "-q", str(remote), str(work), cwd=tmp_path)
+    for p in (".gitignore", "runpod/deliver.sh", "ledger/spend.csv"):
+        os.makedirs(work / os.path.dirname(p) if os.path.dirname(p) else work, exist_ok=True)
+        shutil.copy(os.path.join(root, p), work / p)
+    run("git", "-c", "user.name=t", "-c", "user.email=t@t", "add", ".")
+    run("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init")
+    run("git", "push", "-q", "origin", "HEAD:main")
+    (work / "brains").mkdir()
+    for n in (1, 2):
+        np.save(work / "brains" / f"candidate_{n}.npy", np.zeros(3)); (work / "brains" / f"candidate_{n}.json").write_text("{}")
+    with open(work / "ledger" / "spend.csv", "a") as f:
+        f.write("2026-12-08,1.00,0.60,15m,collected:2/3\n")
+    env = dict(os.environ, BRANCH="main", BRAIN_NAME="latest")      # brains/latest*.npy do not exist
+    subprocess.run(["bash", "runpod/deliver.sh", "test delivery"], cwd=work, env=env, check=True)
+    files = run("git", "ls-tree", "-r", "--name-only", "main", cwd=remote)
+    assert "brains/candidate_1.npy" in files and "brains/candidate_2.json" in files
+    assert "collected:2/3" in run("git", "show", "main:ledger/spend.csv", cwd=remote)
