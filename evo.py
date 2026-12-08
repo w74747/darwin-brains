@@ -98,12 +98,19 @@ MIXED = os.environ.get("MIXED") == "1"
 MIX_INTERVALS = os.environ.get("MIX_INTERVALS", "15m,1h,4h").split(",")
 FUT_FEE = float(os.environ.get("FUT_FEE", "0.0005"))
 RISK = float(os.environ.get("RISK", "1"))               # score = mean - RISK * std of daily return across coins
+# Reward for good days (Abdullah 2026-12-09: "reward the brain for the days it makes a high profit").
+# GOOD_DAY = daily return that counts as a good day (e.g. 0.01 = +1%); DAY_W = weight of the bonus.
+# bonus = DAY_W * share of good days * log(1 + GOOD_DAY): with DAY_W=1 every good day counts double its threshold.
+# Survival does NOT change: a brain still has to earn the rent overall and stay above the 35% drawdown.
+GOOD_DAY = float(os.environ.get("GOOD_DAY", "0"))
+DAY_W = float(os.environ.get("DAY_W", "1"))
 
 
 def config():
     """settings a brain was born with: it must trade with the same ones"""
     return dict(interval=INTERVAL, fee=FEE, short=SHORT, short_dz=SHORT_DZ, features=FEATURES,
-                min_return=MIN_RETURN, rent=RENT, hidden=",".join(map(str, HIDDEN)), assets=MARKET)
+                min_return=MIN_RETURN, rent=RENT, hidden=",".join(map(str, HIDDEN)), assets=MARKET,
+                good_day=GOOD_DAY, day_w=DAY_W)
 
 
 def styles():
@@ -122,7 +129,7 @@ def style_config(i):
     iv, m = styles()[i]
     return dict(interval=iv, fee=FUT_FEE if m == "futures" else FEE, short=m == "futures", short_dz=SHORT_DZ,
                 features=FEATURES, min_return=MIN_RETURN, rent=RENT, market=m, hidden=",".join(map(str, HIDDEN)),
-                assets=MARKET)
+                assets=MARKET, good_day=GOOD_DAY, day_w=DAY_W)
 
 
 
@@ -783,8 +790,19 @@ def _coin_score(d, G, key):
     p = np.concatenate(ps)
     eq = np.cumsum(p, 1)
     dd = 1 - np.exp((eq - np.maximum.accumulate(np.maximum(eq, 0), 1)).min(1))
-    days = p.shape[1] / d.get("bpd", BARS_PER_DAY)
-    return p.sum(1) / days, dd, np.concatenate(trades) / days
+    bpd = d.get("bpd", BARS_PER_DAY)
+    days = p.shape[1] / bpd
+    return p.sum(1) / days, dd, np.concatenate(trades) / days, good_days(p, bpd)
+
+
+def good_days(p, bpd):
+    """share of days (blocks of bpd candles) whose log-return beats GOOD_DAY; zeros when GOOD_DAY is off"""
+    n = int(p.shape[1] // max(1, int(round(bpd))))
+    if not GOOD_DAY or n == 0:
+        return np.zeros(p.shape[0])
+    b = int(round(bpd))
+    day = p[:, :n * b].reshape(p.shape[0], n, b).sum(2)
+    return (day > math.log1p(GOOD_DAY)).mean(1)
 
 
 # ---- GPU backend (PyTorch). Used automatically when a CUDA GPU is present (RunPod), or BACKEND=torch.
@@ -822,7 +840,7 @@ def _coin_score_torch(d, G, key):
     fee = math.log1p(-d.get("fee", FEE))
     short = d.get("short", SHORT)
     bpd = d.get("bpd", BARS_PER_DAY)
-    pers, dds, acts = [], [], []
+    pers, dds, acts, goods = [], [], [], []
     with torch.no_grad():
         for i in range(0, len(G), chunk):
             layers = unpack(Gt[i:i + chunk])
@@ -840,7 +858,13 @@ def _coin_score_torch(d, G, key):
             dds.append((1 - torch.exp((eq - peak).min(1).values)).cpu().numpy())
             pers.append((p.sum(1) / (p.shape[1] / bpd)).cpu().numpy())
             acts.append((chg[:, m].sum(1) / (p.shape[1] / bpd)).cpu().numpy())
-    return np.concatenate(pers), np.concatenate(dds), np.concatenate(acts)
+            b = int(round(bpd)); n = p.shape[1] // max(1, b)
+            if GOOD_DAY and n:
+                day = p[:, :n * b].reshape(p.shape[0], n, b).sum(2)
+                goods.append((day > math.log1p(GOOD_DAY)).double().mean(1).cpu().numpy())
+            else:
+                goods.append(np.zeros(p.shape[0]))
+    return np.concatenate(pers), np.concatenate(dds), np.concatenate(acts), np.concatenate(goods)
 
 
 _SETS, _POOL = None, None
@@ -902,7 +926,10 @@ def score(G, sets, key):
     per = np.stack([r[0] for r in res], 1)               # (P, coins)
     dds = np.stack([r[1] for r in res], 1)
     LAST_ACTIVITY = np.stack([r[2] for r in res], 1).mean(1)
-    return per.mean(1) - RISK * per.std(1), per, dds.max(1)
+    fit = per.mean(1) - RISK * per.std(1)
+    if GOOD_DAY:                                        # reward the days with a high profit
+        fit = fit + DAY_W * np.stack([r[3] for r in res], 1).mean(1) * math.log1p(GOOD_DAY)
+    return fit, per, dds.max(1)
 
 
 # ---------------------------------------------------------------- survival
@@ -1126,7 +1153,7 @@ def cmd_test(a, brain=None, quiet=False):
 
 def _exam(a, g, quiet, cfg):
     os.makedirs(REPORTS, exist_ok=True)
-    lines, finals, holds, per_coin, months = [], [], [], {}, {}
+    lines, finals, holds, per_coin, months, daily = [], [], [], {}, {}, {}
     btc = _btc(TEST_START, TEST_END, a.coins)
     for s in a.coins:
         if not os.path.exists(data_path(s)):
@@ -1140,6 +1167,9 @@ def _exam(a, g, quiet, cfg):
         mo = pd.to_datetime(df.t.to_numpy()[ok], unit="ms").to_period("M").astype(str)
         for k, v in pd.Series(p).groupby(mo).sum().items():     # this coin's result in every exam month
             months.setdefault(k, []).append(v)
+        dy = pd.to_datetime(df.t.to_numpy()[ok], unit="ms").normalize()
+        for k, v in pd.Series(p).groupby(dy).sum().items():     # and on every exam day
+            daily.setdefault(k, []).append(v)
         c = df.c.to_numpy()[ok]
         hold = 1000 * c[-1] / c[0]
         trades = int(np.abs(np.diff(pos[0][ok])).sum())
@@ -1168,6 +1198,13 @@ def _exam(a, g, quiet, cfg):
     side = ("long/short" if cfg["short"] else "long-only") if MARKET == "forex" else \
         ("futures long/short" if cfg["short"] else "spot long-only")
     lines.append(f"style {cfg['interval']} {side}, {cost}  ->  about {monthly:+.2%} a month")
+    dret = np.array([np.mean(np.expm1(v)) for _, v in sorted(daily.items())])   # average over coins, every day
+    thr = GOOD_DAY or 0.01                              # what counts as a good day in the report (default +1%)
+    day = dict(avg=float(dret.mean()) if len(dret) else 0.0, best=float(dret.max()) if len(dret) else 0.0,
+               worst=float(dret.min()) if len(dret) else 0.0, days=int(len(dret)),
+               good=int((dret > thr).sum()), bad=int((dret < -thr).sum()), threshold=thr)
+    lines.append(f"days: average {day['avg']:+.3%}/day, best {day['best']:+.2%}, worst {day['worst']:+.2%}, "
+                 f"{day['good']} of {day['days']} days above {thr:+.1%}, {day['bad']} below {-thr:+.1%}")
     out = "\n".join(lines)
     print(out)
     if not quiet:
@@ -1177,7 +1214,7 @@ def _exam(a, g, quiet, cfg):
     open(f"{REPORTS}/test_last_{TEST_MONTHS}m.txt", "w").write(out + "\n")
     a._exam = dict(avg=float(np.mean(finals)), hold=float(np.mean(holds)), wins=int(wins), coins=len(finals),
                    avg_trades=float(avg_trades), passed=bool(passed), monthly=float(monthly), style=cfg,
-                   months=mret,
+                   months=mret, daily=day,
                    per_coin=per_coin)                   # coin: [bot $, hold $, trades]
     return passed
 
