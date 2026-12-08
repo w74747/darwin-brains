@@ -291,6 +291,14 @@ def fetch_bulk(symbol, start_ms):
     return pd.concat(parts) if parts else pd.DataFrame(columns=KCOLS)
 
 
+def old_any(path):
+    """a data file that exists and has candles"""
+    try:
+        return os.path.getsize(path) > 100
+    except OSError:
+        return False
+
+
 def cmd_download(a):
     if MIXED and not getattr(a, "_one", False):         # every candle size the genes can choose
         keep = INTERVAL
@@ -310,6 +318,15 @@ def cmd_download(a):
                 start = int(old.t.iloc[-1]) + BAR_MS
             else:                                       # new, or an old file without buy/sell volume
                 old, start = None, ms(TRAIN_START)
+            if s in FX_FEE and old_any(path) and os.environ.get("FX_OFFLINE") == "1":
+                print("using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call")
+                continue
+            h1 = f"{DATA}/FX_{s}_1h.csv"
+            if s in FX_FEE and BAR_MIN > 60 and old_any(h1):   # 2h/4h: built from the 1h candles, no new download
+                df = fx_resample(pd.read_csv(h1))
+                df.to_csv(path, index=False)
+                print(f"{len(df)} candles (from the 1h file)")
+                continue
             if s in FX_FEE:                             # forex: Dukascopy
                 bulk, new = None, fetch_fx(s, start)
             else:
@@ -358,8 +375,9 @@ def _duka_get(url, deadline=None):
     for attempt in range(4):
         if deadline and time.time() > deadline:          # the whole download ran out of time: give up fast
             return None
-        try:
-            with urllib.request.urlopen(url, timeout=30) as r:
+        try:                                            # a browser-like agent: the feed throttles bare scripts
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (darwin-brains research)"})
+            with urllib.request.urlopen(req, timeout=30) as r:
                 return r.read()
         except urllib.error.HTTPError as e:
             if e.code == 404:
@@ -406,8 +424,18 @@ def fetch_fx(symbol, start_ms):
             if done[0] % 500 == 0:
                 print(f"{symbol}: {done[0]}/{len(jobs)} files, {done[1]} bad, {time.time() - t0:.0f}s", flush=True)
         return out
-    with ThreadPoolExecutor(max_workers=8) as ex:
+    threads = int(os.environ.get("FX_THREADS", "3"))      # the feed throttles many parallel requests
+    with ThreadPoolExecutor(max_workers=threads) as ex:
         got = list(ex.map(one, jobs))
+    for again in (1, 2):                                # files that failed get two more, slower, chances
+        miss = [i for i, p in enumerate(got) if p is None]
+        if not miss or time.time() > deadline:
+            break
+        time.sleep(10 * again)
+        print(f"{symbol}: retrying {len(miss)} files (pass {again + 1})", flush=True)
+        with ThreadPoolExecutor(max_workers=max(1, threads // 2)) as ex:
+            for i, p in zip(miss, ex.map(one, [jobs[i] for i in miss])):
+                got[i] = p
     print(f"{symbol}: {len(jobs)} files in {time.time() - t0:.0f}s", flush=True)
     bad = sum(p is None for p in got)
     if bad:

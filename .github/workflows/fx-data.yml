@@ -1,0 +1,59 @@
+# Forex candles from Dukascopy, fetched on GitHub's runners (Dukascopy stalls from RunPod, 2026-12-08).
+# Result: branch fx-data with fxdata/FX_<pair>_<interval>.csv.gz. Pods (MARKET=forex) read it in run.sh.
+# No secrets are used: Dukascopy needs no key.
+name: fx-data
+on:
+  workflow_dispatch:
+    inputs:
+      intervals:
+        description: "candle sizes, comma separated"
+        default: "1h,2h,4h"
+  push:
+    branches: [claude/fx-data]
+    paths: [".github/workflows/fx-data.yml"]
+  schedule:
+    - cron: "17 3 * * 1"          # every Monday: add the new week
+permissions:
+  contents: write
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q numpy pandas
+      - name: start from the candles fetched before (only new or missing files are downloaded)
+        run: |
+          mkdir -p state/data
+          if git fetch -q --depth 1 origin fx-data; then
+            git archive FETCH_HEAD fxdata | tar -x -C /tmp
+            for f in /tmp/fxdata/*.csv.gz; do gunzip -c "$f" > "state/data/$(basename "$f" .gz)"; done
+          fi
+          ls state/data || true
+      - name: download
+        env:
+          MARKET: forex
+          STATE_DIR: ${{ github.workspace }}/state
+          FX_DL_MAX_MIN: "40"
+        run: |
+          IVS="${{ github.event.inputs.intervals }}"
+          for iv in $(echo "${IVS:-1h,2h,4h}" | tr ',' ' '); do
+            INTERVAL=$iv python -u evo.py download
+          done
+          ls -la state/data
+      - name: publish to branch fx-data
+        if: always()                      # also after a timeout or cancel: keep every pair already fetched
+        run: |
+          ls state/data/FX_*.csv >/dev/null 2>&1 || { echo "nothing to publish"; exit 0; }
+          mkdir -p /tmp/out/fxdata
+          for f in state/data/FX_*.csv; do gzip -c "$f" > "/tmp/out/fxdata/$(basename "$f").gz"; done
+          cd /tmp/out
+          git init -q -b fx-data
+          git config user.name "darwin-brains fx-data"
+          git config user.email "w74747@users.noreply.github.com"
+          git add fxdata
+          git commit -q -m "forex candles $(date -u +%F)"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" fx-data
