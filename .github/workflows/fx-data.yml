@@ -25,11 +25,19 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -q numpy pandas
+      - name: start from the candles fetched before (only new or missing files are downloaded)
+        run: |
+          mkdir -p state/data
+          if git fetch -q --depth 1 origin fx-data; then
+            git archive FETCH_HEAD fxdata | tar -x -C /tmp
+            for f in /tmp/fxdata/*.csv.gz; do gunzip -c "$f" > "state/data/$(basename "$f" .gz)"; done
+          fi
+          ls state/data || true
       - name: download
         env:
           MARKET: forex
           STATE_DIR: ${{ github.workspace }}/state
-          FX_DL_MAX_MIN: "90"
+          FX_DL_MAX_MIN: "40"
         run: |
           IVS="${{ github.event.inputs.intervals }}"
           for iv in $(echo "${IVS:-1h,2h,4h}" | tr ',' ' '); do
@@ -37,7 +45,9 @@ jobs:
           done
           ls -la state/data
       - name: publish to branch fx-data
+        if: always()                      # also after a timeout or cancel: keep every pair already fetched
         run: |
+          ls state/data/FX_*.csv >/dev/null 2>&1 || { echo "nothing to publish"; exit 0; }
           mkdir -p /tmp/out/fxdata
           for f in state/data/FX_*.csv; do gzip -c "$f" > "/tmp/out/fxdata/$(basename "$f").gz"; done
           cd /tmp/out
