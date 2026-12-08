@@ -76,6 +76,10 @@ Commands: `download | evolve [--final] | test | paper | auto | pod`.
   candles), vsbtc (r24 - btc24), fund (futures funding rate x1e4, monthly zips from data.binance.vision +
   fapi for the latest). Data CSVs now keep KCOLS (qv, n, tb); old files without tb are re-downloaded.
   Not available for free: historical order book, on-chain whale wallets, news.
+- Brain size HIDDEN env (default 16,8; e.g. 64,32), random_brains() scales init per layer; REG env = penalty
+  REG * mean(w^2) on train AND held-out fitness (against memorising). TEST_MONTHS env (default 6): train on
+  2020 -> before the exam window. MONTH_RULE (default on): exam also needs > half of the exam months
+  profitable (exam json has months{}). config()/json carry hidden; tournament groups and workers use it.
 - MIXED=1: the trading style is in the genes (2 extra genes): candle size from MIX_INTERVALS
   (default 15m,1h,4h) x market (spot long-only FEE, or futures long/short FUT_FEE=0.0005). Population is
   scored per style (score() takes {style: sets}); children inherit the style, 5% re-draw it; the exam

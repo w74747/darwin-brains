@@ -497,3 +497,44 @@ def test_v3_needs_buy_volume(v3):
     df = v3.load("AAAUSDT", v3.TRAIN_START, v3.TRAIN_END).iloc[:600].drop(columns=["tb"])
     with pytest.raises(SystemExit):
         v3.features(df)
+
+
+# ---- bigger brain, weight penalty, month rule
+def test_bigger_brain_shapes_and_init(evo, monkeypatch):
+    monkeypatch.setattr(evo, "HIDDEN", (64, 32))
+    assert evo.genome_size() == 12 * 64 + 64 + 64 * 32 + 32 + 32 + 1
+    G = evo.random_brains(np.random.default_rng(0), 5)
+    assert G.shape == (5, evo.genome_size())
+    X = np.random.default_rng(1).normal(0, 1, (50, 12)).astype(np.float32)
+    assert evo.think(G, X).shape == (5, 50)
+    assert evo.config()["hidden"] == "64,32"
+
+
+def test_reg_prefers_small_weights(evo):
+    G = np.ones((2, evo.genome_size()), np.float32); G[1] *= 3
+    c = evo.complexity(G)
+    assert np.isclose(c[0], 1) and np.isclose(c[1], 9)
+
+
+def test_exam_reports_months_and_month_rule(evo):
+    import argparse
+    a = argparse.Namespace(coins=["AAAUSDT", "BBBUSDT"])
+    np.save(f"{evo.BRAINS}/m.npy", np.random.default_rng(3).normal(0, 0.5, evo.genome_size()).astype(np.float32)) \
+        if os.makedirs(evo.BRAINS, exist_ok=True) is None else None
+    evo.cmd_test(a, f"{evo.BRAINS}/m.npy", quiet=True)
+    m = a._exam["months"]
+    assert 5 <= len(m) <= 7 and all(isinstance(v, float) for v in m.values())
+    if sum(v > 0 for v in m.values()) <= len(m) / 2:
+        assert not a._exam["passed"]
+
+
+def test_tournament_group_carries_brain_size(tmp_path, monkeypatch):
+    import json, evo as m
+    monkeypatch.setattr(m, "CODE", str(tmp_path))
+    (tmp_path / "brains").mkdir()
+    for name, h in (("candidate_a", None), ("candidate_b", "64,32")):
+        np.save(tmp_path / "brains" / f"{name}.npy", np.zeros(3))
+        meta = {"interval": "4h"} | ({"hidden": h} if h else {})
+        (tmp_path / "brains" / f"{name}.json").write_text(json.dumps(meta))
+    g = m.tour_groups(m.tour_brains())
+    assert sorted(g) == ["4h_v1_l_0.001", "4h_v1_l_0.001_h64x32"]

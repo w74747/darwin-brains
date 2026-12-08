@@ -55,14 +55,16 @@ def use_interval(iv):
 COINS = ["BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT", "ADAUSDT",
          "DOGEUSDT", "LTCUSDT", "LINKUSDT", "AVAXUSDT", "DOTUSDT", "TRXUSDT"]
 TRAIN_START = "2020-01-01"
-TEST_MONTHS = 6                                       # the last 6 months are the final exam
+TEST_MONTHS = int(os.environ.get("TEST_MONTHS", "6"))  # the last months are the final exam (train = 2020 -> before them)
 NOW = datetime.now(timezone.utc)
 TEST_END = (NOW + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
 TEST_START = (NOW - pd.DateOffset(months=TEST_MONTHS)).strftime("%Y-%m-%d")
 TRAIN_END = TEST_START                                # evolution + held-out months: 2020 -> 6 months ago
 FEE = float(os.environ.get("FEE", "0.001"))          # per side: 0.001 = Binance spot 0.1%
 RENT = float(os.environ.get("RENT", "0"))             # $ of compute each brain must earn back on $1,000
-HIDDEN = (16, 8)
+HIDDEN = tuple(int(x) for x in os.environ.get("HIDDEN", "16,8").split(","))   # brain size: neurons per layer
+REG = float(os.environ.get("REG", "0"))                 # penalty on big weights: a simple brain beats one that memorises
+MONTH_RULE = os.environ.get("MONTH_RULE", "1") == "1"   # exam: profitable in more than half of the exam months
 # ---- profit levers (all off by default = the brains we already have)
 MIN_RETURN = float(os.environ.get("MIN_RETURN", "0"))  # yearly return a brain must make to live / pass (0.15 = 15%)
 SHORT = os.environ.get("SHORT") == "1"                  # 1 = may also bet on a fall (futures-style short, paper only)
@@ -83,7 +85,7 @@ RISK = float(os.environ.get("RISK", "1"))               # score = mean - RISK * 
 def config():
     """settings a brain was born with: it must trade with the same ones"""
     return dict(interval=INTERVAL, fee=FEE, short=SHORT, short_dz=SHORT_DZ, features=FEATURES,
-                min_return=MIN_RETURN, rent=RENT)
+                min_return=MIN_RETURN, rent=RENT, hidden=",".join(map(str, HIDDEN)))
 
 
 def styles():
@@ -101,7 +103,7 @@ def style_of(G):
 def style_config(i):
     iv, m = styles()[i]
     return dict(interval=iv, fee=FUT_FEE if m == "futures" else FEE, short=m == "futures", short_dz=SHORT_DZ,
-                features=FEATURES, min_return=MIN_RETURN, rent=RENT, market=m)
+                features=FEATURES, min_return=MIN_RETURN, rent=RENT, market=m, hidden=",".join(map(str, HIDDEN)))
 
 
 
@@ -418,6 +420,26 @@ def genome_size():
     return sum(i * o + o for i, o in shapes()) + (2 if MIXED else 0)    # MIXED: + candle-size gene + market gene
 
 
+def random_brains(rng, pop):
+    """new random brains; each layer scaled to its width so big brains do not start saturated"""
+    parts = []
+    for i, o in shapes():
+        sd = min(0.5, 1.5 / math.sqrt(i))
+        parts += [rng.normal(0, sd, (pop, i * o)), rng.normal(0, 0.5, (pop, o))]
+    if MIXED:
+        parts.append(np.zeros((pop, 2)))
+    return np.concatenate(parts, 1).astype(np.float32)
+
+
+def n_weights():
+    return sum(i * o + o for i, o in shapes())
+
+
+def complexity(G):
+    """mean squared weight of every brain (REG penalty)"""
+    return (G[:, :n_weights()].astype(np.float64) ** 2).mean(1)
+
+
 def unpack(G):
     """G: (P, n) -> list of (W (P,i,o), b (P,o))"""
     out, k = [], 0
@@ -706,7 +728,7 @@ def evolve_run(sets, run, gens, pop, patience, rng, log, ckpt=None):
         G[:len(seeds)] = seeds[:pop]                    # the parents themselves compete too
         G = G.astype(np.float32)
     else:
-        G = rng.normal(0, 0.5, (pop, n)).astype(np.float32)
+        G = random_brains(rng, pop)
     if MIXED and (seeds is None or seeds.shape[1] != n):  # every style gets an equal start
         G[:, -2] = rng.uniform(-1.5, 1.5, pop)
         G[:, -1] = rng.uniform(-1, 1, pop)
@@ -730,6 +752,8 @@ def _evolve_loop(sets, run, gens, pop, patience, rng, log, ckpt, n, rent, G, sig
     t_gen = time.time()
     for gen in range(start, gens + 1):
         fit, per, dd = score(G, sets, "tr")
+        if REG:
+            fit = fit - REG * complexity(G)
         active = LAST_ACTIVITY >= MIN_TRADES_DAY
         alive = (per.mean(1) > rent) & (dd < MAX_DD) & active   # survival: beat fees, pay the rent AND actually trade
         order = np.argsort(-fit)
@@ -742,6 +766,8 @@ def _evolve_loop(sets, run, gens, pop, patience, rng, log, ckpt, n, rent, G, sig
         # held-out check on the best survivors (or best brains if all died)
         top = G[alive][:5] if n_alive else G[:5]
         vfit, _, _ = score(top, sets, "va")
+        if REG:
+            vfit = vfit - REG * complexity(top)
         j = int(np.argmax(vfit))
         if vfit[j] > best["val"]:
             best = dict(val=float(vfit[j]), g=top[j].copy(), gen=gen)
@@ -852,7 +878,7 @@ def cmd_test(a, brain=None, quiet=False):
 
 def _exam(a, g, quiet, cfg):
     os.makedirs(REPORTS, exist_ok=True)
-    lines, finals, holds, per_coin = [], [], [], {}
+    lines, finals, holds, per_coin, months = [], [], [], {}, {}
     btc = _btc(TEST_START, TEST_END, a.coins)
     for s in a.coins:
         if not os.path.exists(data_path(s)):
@@ -863,6 +889,9 @@ def _exam(a, g, quiet, cfg):
         pos = think(g, X, cfg["short"])
         p = pnl_bars(pos, np.nan_to_num(nxt), cfg["fee"])[0][ok]
         eq = 1000 * np.exp(p.sum())
+        mo = pd.to_datetime(df.t.to_numpy()[ok], unit="ms").to_period("M").astype(str)
+        for k, v in pd.Series(p).groupby(mo).sum().items():     # this coin's result in every exam month
+            months.setdefault(k, []).append(v)
         c = df.c.to_numpy()[ok]
         hold = 1000 * c[-1] / c[0]
         trades = int(np.abs(np.diff(pos[0][ok])).sum())
@@ -875,7 +904,13 @@ def _exam(a, g, quiet, cfg):
     avg_trades = np.mean([v[2] for v in per_coin.values()])
     min_exam = float(os.environ.get("MIN_EXAM_TRADES", "6"))
     need = max(1000 + RENT, 1000 * (1 + MIN_RETURN) ** (TEST_MONTHS / 12))   # MIN_RETURN: the yearly hurdle
+    mret = {k: float(np.mean(np.expm1(v))) for k, v in sorted(months.items())}   # average result per month
+    good = sum(v > 0 for v in mret.values())
     passed = np.mean(finals) > need and wins > len(finals) / 2 and avg_trades >= min_exam
+    if MONTH_RULE:                                      # one lucky month is not enough: most months must win
+        passed = passed and good > len(mret) / 2
+    lines.append("months: " + "  ".join(f"{k} {v:+.1%}" for k, v in mret.items())
+                 + f"  ->  {good}/{len(mret)} profitable" + (" (needs more than half)" if MONTH_RULE else ""))
     lines.append(f"average trades per coin {avg_trades:.1f} (needs >= {min_exam:g}: an idle brain is not a skilled one)")
     lines.append(f"profitable on {wins}/{len(finals)} coins, needs average > ${need:,.2f} (rent ${RENT:g}"
                  f"{f', yearly hurdle {MIN_RETURN:.0%}' if MIN_RETURN else ''})"
@@ -892,6 +927,7 @@ def _exam(a, g, quiet, cfg):
     open(f"{REPORTS}/test_last_{TEST_MONTHS}m.txt", "w").write(out + "\n")
     a._exam = dict(avg=float(np.mean(finals)), hold=float(np.mean(holds)), wins=int(wins), coins=len(finals),
                    avg_trades=float(avg_trades), passed=bool(passed), monthly=float(monthly), style=cfg,
+                   months=mret,
                    per_coin=per_coin)                   # coin: [bot $, hold $, trades]
     return passed
 
@@ -989,7 +1025,7 @@ def cmd_paper(a):
 TOUR = os.path.join(REPORTS, "tournament")
 TOUR_DD = float(os.environ.get("TOUR_DD", "0.35"))
 TOUR_WEEK = float(os.environ.get("TOUR_DAYS", "7")) * 86400
-_CFG_DEFAULT = dict(interval="15m", fee=0.001, short=False, short_dz=0.5, features="v1")
+_CFG_DEFAULT = dict(interval="15m", fee=0.001, short=False, short_dz=0.5, features="v1", hidden="16,8")
 
 
 def tour_brains():
@@ -1013,6 +1049,8 @@ def tour_groups(brains):
     groups = {}
     for name, c in brains.items():
         gid = f"{c['interval']}_{c['features']}_{'s' if c['short'] else 'l'}_{c['fee']:g}"
+        if c["hidden"] != "16,8":
+            gid += "_h" + c["hidden"].replace(",", "x")
         groups.setdefault(gid, (c, []))[1].append(name)
     return groups
 
@@ -1162,7 +1200,7 @@ def cmd_tournament(a):
             procs = {}
             for gid, (c, names) in tour_groups(brains).items():
                 env = dict(os.environ, INTERVAL=c["interval"], FEATURES=c["features"], SHORT="1" if c["short"] else "0",
-                           SHORT_DZ=str(c["short_dz"]), FEE=str(c["fee"]))
+                           SHORT_DZ=str(c["short_dz"]), FEE=str(c["fee"]), HIDDEN=c["hidden"])
                 procs[gid] = sp.Popen([sys.executable, "-u", os.path.abspath(__file__), "tournament-worker",
                                        "--group", gid, "--brains", ",".join(names)], env=env)
             if known is not None:
