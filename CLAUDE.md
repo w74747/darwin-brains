@@ -123,17 +123,19 @@ or trade real money. Report every start/stop with reason and cost.
   C:\Users\abaom\OneDrive\Desktop\Abdullah's Brain\Projects\darwin-brains.md and
   ...\Projects\darwin-brains\ — update them in Arabic at the end of each work session.
 
-## State (2026-12-08)
-- Railway runs `python -u evo.py paper` with brains/latest.npy (first 5m brain, re-trained on all data).
-- 5m scalping + 0.1% fees -> idle brains. Switched evolution to INTERVAL=15m with the activity rule.
-- 15m COLLECT sessions on RunPod A40 ($0.60/h): 5/12 passed in 1.03 h (lost: git add bug, fixed),
-  then 4/18 in 1.47 h -> brains/candidate_1..4 (clean: not seeded, not re-trained, exam never seen).
-  Exams (last 6 months, $1,000 start, hold avg $810.38): c1 $1,036.50 11/12 coins; c2 $1,015.49 7/12;
-  c3 $1,012.19 10/12; c4 $1,026.71 9/12. Few trades (avg 9-20 per coin in 6 months): the edge is
-  mostly staying in cash through a falling market. Not proof; live paper trading decides.
-- Month spend 2026-12: $4.46 of $15.
+## State (2026-12-08, afternoon)
+- Railway still runs `python -u evo.py paper` with brains/latest.npy. Tournament (PR 14) waits for merge +
+  Abdullah's OK to switch the start command to `python -u evo.py tournament`.
+- Baseline 15m long-only: brains/candidate_1..4 (exam $1,012-$1,036 vs hold $810).
+- Profit experiments (A40, branch claude/profit-levers, ledger/exams_<exp>.csv = every exam):
+  4h 14/60 passed, mean $1,002, max $1,086 (~1.4%/mo), $0.25 | short(futures) 5/48, mean $848, max $1,137
+  (~2.2%/mo) | v2 3/18, mean $910 | hurdle 15%/yr 0/57 (brains stop trading). Hold ~$771.
+- MIXED (style in genes, FEATURES=v2, RISK=0.5): 13/90 passed in 1 h ($0.61). Evolution moved to 4h:
+  4h spot 11/55 (mean $881), 4h futures 1/26 (mean $783, max $1,121), 1h spot 1/7 (mean $998), 15m 0/2.
+- HONESTY: we pick the best of dozens of exams on the SAME 6 months -> selection bias inflates the best
+  numbers (a monkey-test-like risk). Means matter more than maxima; the tournament is the judge.
+- Month spend 2026-12: ~$8.03 of $15 (ledger/spend*.csv across branches until merged).
 - Pods: a crash in run.sh deletes the pod at once (trap) -> logs vanish. Reproduce locally first.
   RunPod console log viewer is unreliable; delivered commits on GitHub are the reliable signal.
-- Next: tournament = paper-trade candidate_1..4 side by side on Railway (15m), weekly survival;
-  seed next generations from survivors; network volume later.
-- Ideas: monkey/luck test as optional flag, dashboard of the evolution log.
+- Next: merge 13 -> 14 -> 15, run the tournament with all passing brains; consider MIX_INTERVALS=1h,2h,4h
+  and a fresh exam window (walk-forward) to fight selection bias.
