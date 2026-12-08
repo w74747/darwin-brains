@@ -363,3 +363,70 @@ def test_tour_weekly_kill_last_place():
     assert m.tour_weekly_kill(rows, dead, now=m.TOUR_WEEK * 1.1, start=0) == "b"
     assert m.tour_weekly_kill(rows, dead, now=m.TOUR_WEEK * 1.5, start=0) is None     # once per week
     assert "مات" not in m.tour_text([dict(rows[0], group="g", trades=3, died=None)], 990.0)
+
+
+# ---- MIXED: the trading style lives in the genes
+@pytest.fixture
+def mixed(evo, monkeypatch):
+    monkeypatch.setattr(evo, "MIXED", True)
+    monkeypatch.setattr(evo, "MIX_INTERVALS", ["1h", "2h"])
+    keep = evo.INTERVAL
+    rng = np.random.default_rng(9)
+    for s in ("AAAUSDT", "BBBUSDT"):                       # 2h candles built from the 1h ones
+        df = pd.read_csv(evo.data_path(s))
+        evo.use_interval("2h")
+        df.iloc[::2].assign(ct=lambda d: d.t + 2 * 3600_000 - 1).to_csv(evo.data_path(s), index=False)
+        evo.use_interval(keep)
+    yield evo
+    evo.use_interval(keep)
+
+
+def test_style_genes_decode(mixed):
+    m = mixed
+    G = np.zeros((4, m.genome_size()), np.float32)
+    G[:, -2] = [-1.4, -1.4, 1.4, 1.4]; G[:, -1] = [-0.5, 0.5, -0.5, 0.5]
+    assert [m.styles()[i] for i in m.style_of(G)] == [("1h", "spot"), ("1h", "futures"), ("2h", "spot"), ("2h", "futures")]
+    c = m.style_config(1)
+    assert c["short"] and c["fee"] == m.FUT_FEE and c["interval"] == "1h"
+
+
+def test_mixed_scoring_uses_each_brains_style(mixed):
+    m = mixed
+    sets = m.prep_mixed(["AAAUSDT", "BBBUSDT"])
+    assert sorted(sets) == [0, 1, 2, 3] and sets[2][0]["bpd"] == 12 and sets[1][0]["short"]
+    G = np.random.default_rng(2).normal(0, 0.5, (8, m.genome_size())).astype(np.float32)
+    G[:, -2] = np.repeat([-1.4, 1.4], 4); G[:, -1] = np.tile([-0.5, 0.5], 4)
+    fit, per, dd = m.score(G, sets, "tr")
+    for i in range(8):                                       # same numbers as scoring the brain alone in its style
+        f1, p1, d1 = m.score(G[i:i + 1], sets[int(m.style_of(G[i:i + 1])[0])], "tr")
+        assert np.isclose(fit[i], f1[0]) and np.allclose(per[i], p1[0]) and np.isclose(dd[i], d1[0])
+
+
+def test_mixed_evolve_and_exam_end_to_end(mixed, tmp_path):
+    import argparse
+    m = mixed
+    a = argparse.Namespace(coins=["AAAUSDT", "BBBUSDT"], runs=1, pop=12, gens=6, patience=50, seed=1,
+                           max_dd=0.35, final=False)
+    m.cmd_evolve(a)
+    g = np.load(f"{m.BRAINS}/best.npy")
+    assert g.shape == (m.genome_size(),)
+    m.cmd_test(a, quiet=True)
+    assert a._exam["style"]["interval"] in ("1h", "2h") and "monthly" in a._exam
+    assert m.INTERVAL == "1h"                                # the exam switches back to the default candles
+
+
+def test_mixed_torch_matches_numpy(mixed):
+    torch = pytest.importorskip("torch")
+    m = mixed
+    sets = m.prep_mixed(["AAAUSDT", "BBBUSDT"])
+    G = np.random.default_rng(4).normal(0, 0.5, (8, m.genome_size())).astype(np.float32)
+    G[:, -2] = np.repeat([-1.4, 1.4], 4); G[:, -1] = np.tile([-0.5, 0.5], 4)
+    f_np, per_np, dd_np = m.score(G, sets, "tr")
+    a_np = m.LAST_ACTIVITY.copy()
+    m._TORCH = (torch, "cpu")
+    try:
+        f_t, per_t, dd_t = m.score(G, sets, "tr")
+    finally:
+        m._TORCH = False
+    assert np.allclose(per_np, per_t, atol=1e-5) and np.allclose(dd_np, dd_t, atol=1e-4)
+    assert np.allclose(a_np, m.LAST_ACTIVITY, atol=1e-6)
