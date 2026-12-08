@@ -39,6 +39,18 @@ BR="${BRANCH:-main}"                                      # BRANCH env: run a fi
 if [ -d repo/.git ]; then git -C repo remote set-url origin "$REPO"; git -C repo fetch -q --depth 1 origin "$BR" && git -C repo checkout -q -B "$BR" FETCH_HEAD; else git clone -q --depth 1 -b "$BR" "$REPO" repo; fi
 cd repo
 pip install -q numpy pandas
+if [ "${MARKET:-crypto}" = "forex" ]; then
+  # Dukascopy stalls from RunPod (2026-12-08): use the candles GitHub Actions fetched into branch fx-data
+  if git fetch -q --depth 1 origin fx-data 2>/dev/null; then
+    mkdir -p "$STATE_DIR/data"
+    git archive FETCH_HEAD fxdata | tar -x -C /tmp && for f in /tmp/fxdata/*.csv.gz; do
+      gunzip -c "$f" > "$STATE_DIR/data/$(basename "$f" .gz)"; done
+    export FX_OFFLINE=1
+    echo "forex data from branch fx-data: $(ls /tmp/fxdata | wc -l) files"
+  else
+    echo "no fx-data branch: downloading from Dukascopy"
+  fi
+fi
 
 # a second start on the same pod = the container restarted (memory, host): keep the old log and say so
 [ -f /workspace/pod.log ] && echo "=== container restarted $(date -u '+%F %H:%M') UTC ===" >> /workspace/pod.log

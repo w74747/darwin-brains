@@ -291,6 +291,14 @@ def fetch_bulk(symbol, start_ms):
     return pd.concat(parts) if parts else pd.DataFrame(columns=KCOLS)
 
 
+def old_any(path):
+    """a data file that exists and has candles"""
+    try:
+        return os.path.getsize(path) > 100
+    except OSError:
+        return False
+
+
 def cmd_download(a):
     if MIXED and not getattr(a, "_one", False):         # every candle size the genes can choose
         keep = INTERVAL
@@ -310,6 +318,9 @@ def cmd_download(a):
                 start = int(old.t.iloc[-1]) + BAR_MS
             else:                                       # new, or an old file without buy/sell volume
                 old, start = None, ms(TRAIN_START)
+            if s in FX_FEE and old_any(path) and os.environ.get("FX_OFFLINE") == "1":
+                print("using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call")
+                continue
             if s in FX_FEE:                             # forex: Dukascopy
                 bulk, new = None, fetch_fx(s, start)
             else:
