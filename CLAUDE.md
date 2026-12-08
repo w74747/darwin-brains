@@ -156,6 +156,9 @@ or trade real money. Report every start/stop with reason and cost.
 - HONESTY: we pick the best of dozens of exams on the SAME 6 months -> selection bias inflates the best
   numbers (a monkey-test-like risk). Means matter more than maxima; the tournament is the judge.
 - Month spend 2026-12: ~$8.03 of $15 (ledger/spend*.csv across branches until merged).
+- RunPod overrides: after pasting env in the Raw editor you MUST click "Update Variables" (else the template
+  defaults run: 2026-12-08 two 'forex' pods actually ran crypto 5m on main). Verify the rows before Deploy.
+  Pods push ledger/progress_<exp>.txt after the download and after every attempt.
 - Pods: a crash in run.sh deletes the pod at once (trap) -> logs vanish. Reproduce locally first.
   RunPod console log viewer is unreliable; delivered commits on GitHub are the reliable signal.
 - Next: merge 13 -> 14 -> 15, run the tournament with all passing brains; consider MIX_INTERVALS=1h,2h,4h
