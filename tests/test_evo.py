@@ -752,3 +752,22 @@ def test_fx_offline_uses_existing_files(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(evo, "fetch_fx", no_net)
     evo.cmd_download(argparse.Namespace(coins=["EURUSD"]))
     assert "GitHub Actions" in capsys.readouterr().out
+
+
+def test_fx_bigger_candles_come_from_the_1h_file(tmp_path, monkeypatch):
+    import evo, argparse
+    monkeypatch.setattr(evo, "DATA", str(tmp_path))
+    monkeypatch.setattr(evo, "MIXED", False)
+    monkeypatch.delenv("FX_OFFLINE", raising=False)
+    t = np.arange(48) * 3600_000
+    h1 = pd.DataFrame(dict(t=t, o=1.0, h=1.1, l=0.9, c=1.0 + np.arange(48) / 1000, v=1.0))
+    h1.to_csv(tmp_path / "FX_EURUSD_1h.csv", index=False)
+    monkeypatch.setattr(evo, "fetch_fx", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no download")))
+    keep = evo.INTERVAL
+    try:
+        evo.use_interval("4h")
+        evo.cmd_download(argparse.Namespace(coins=["EURUSD"]))
+        out = pd.read_csv(tmp_path / "FX_EURUSD_4h.csv")
+    finally:
+        evo.use_interval(keep)
+    assert len(out) == 12 and abs(out.c.iloc[0] - h1.c.iloc[3]) < 1e-12
