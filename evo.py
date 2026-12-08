@@ -153,10 +153,16 @@ def _tg_call(method, params, timeout=15):
         return json.loads(r.read())
 
 
-def tg(text, status=True):
-    """send a message to the owner (silently skipped if Telegram is not set up)"""
+TG_VERBOSE = os.environ.get("TG_VERBOSE") == "1"        # 1 = also every run, attempt, extinction (old behaviour)
+
+
+def tg(text, status=True, final=False):
+    """send a message to the owner (silently skipped if Telegram is not set up).
+    Only final results go out by default (final=True); progress details only with TG_VERBOSE=1."""
     if status:
         STATUS["text"] = text
+    if not final and not TG_VERBOSE:
+        return
     if not TG_TOKEN or not tg_owner():
         return
     try:
@@ -180,12 +186,12 @@ def _tg_poll():
                     os.makedirs(REPORTS, exist_ok=True)
                     json.dump({"chat_id": chat}, open(_owner_file(), "w"))
                     tg("🧬 أهلًا! صرت مالك darwin-brains.\nبوصلك كل جديد: الأجيال، الموت، الاختبار، والتداول الورقي.\n"
-                       f"اكتب /status في أي وقت.\nمعرّف محادثتك (تحتاجه في RunPod): {chat}", status=False)
+                       f"اكتب /status في أي وقت.\nمعرّف محادثتك (تحتاجه في RunPod): {chat}", status=False, final=True)
                 elif chat == str(tg_owner()):
                     if text.startswith("/id"):
-                        tg(f"معرّف محادثتك: {chat}", status=False)
+                        tg(f"معرّف محادثتك: {chat}", status=False, final=True)
                     else:
-                        tg("📍 " + STATUS["text"], status=False)
+                        tg("📍 " + STATUS["text"], status=False, final=True)
         except Exception as e:
             print("telegram poll error:", e)
             time.sleep(10)
@@ -1129,7 +1135,7 @@ def _exam(a, g, quiet, cfg):
     out = "\n".join(lines)
     print(out)
     if not quiet:
-        tg(("✅ نجح العقل في الاختبار النهائي!" if passed else "💀 العقل فشل في الاختبار النهائي ومات.")
+        tg(final=True, text=("✅ نجح العقل في الاختبار النهائي!" if passed else "💀 العقل فشل في الاختبار النهائي ومات.")
            + f"\nآخر {TEST_MONTHS} شهور: متوسط 1,000$ ← {np.mean(finals):,.2f}$ (الاحتفاظ: {np.mean(holds):,.2f}$)"
            + f"\nربح في {wins} من {len(finals)} عملة" + (f" · الإيجار المطلوب: {RENT:g}$" if RENT else ""))
     open(f"{REPORTS}/test_last_{TEST_MONTHS}m.txt", "w").write(out + "\n")
@@ -1187,7 +1193,7 @@ def cmd_paper(a):
         st["brain"] = brain_id                          # old id format (had the file time): same brain, keep account
     if st and st.get("brain") != brain_id:             # a new brain arrived: fresh fake $1,000
         tg(f"🧠 عقل جديد استلم التداول الورقي ({os.path.basename(f)}). الحساب القديم انتهى عند "
-           f"{st.get('last_equity', 1000):,.2f}$، ويبدأ حساب جديد بـ 1,000$.")
+           f"{st.get('last_equity', 1000):,.2f}$، ويبدأ حساب جديد بـ 1,000$.", final=True)
         st = None
     print(f"paper trading {a.symbol} {INTERVAL} with fake $1,000 using {f}. Ctrl+C to stop.")
     while True:
@@ -1216,7 +1222,7 @@ def cmd_paper(a):
             day = datetime.now().strftime("%Y-%m-%d")
             if st.get("last_report") != day and datetime.now().hour >= 20:
                 st["last_report"] = day
-                tg(f"📊 تقرير اليوم\nالبوت: {eq:,.2f}$ ({(eq/1000-1)*100:+.2f}%)\nالاحتفاظ بـ{a.symbol[:-4]}: {hold:,.2f}$\nالصفقات: {st['trades']}")
+                tg(f"📊 تقرير اليوم\nالبوت: {eq:,.2f}$ ({(eq/1000-1)*100:+.2f}%)\nالاحتفاظ بـ{a.symbol[:-4]}: {hold:,.2f}$\nالصفقات: {st['trades']}", final=True)
             open(f"{REPORTS}/paper5m.out", "a").write(line + "\n")
             json.dump(st, open(state_f, "w"))
         except Exception as e:
@@ -1401,7 +1407,7 @@ def cmd_tournament(a):
         STATUS["text"] = "⏳ البطولة تنتظر أول عقل ناجح (brains/candidate*.npy)"
         time.sleep(600)
     tg("🏁 بدأت البطولة: كل عقل ناجح يتداول ورقياً على 12 عملة بـ 1,000$ وهمية. "
-       "اللي ينزل 35% عن أعلى قمة له يموت، وكل أسبوع يموت الأخير.")
+       "اللي ينزل 35% عن أعلى قمة له يموت، وكل أسبوع يموت الأخير.", final=True)
     while True:
         brains = tour_brains()
         if brains != known:                                    # new brains arrived: (re)start the workers
@@ -1414,7 +1420,7 @@ def cmd_tournament(a):
                 procs[gid] = sp.Popen([sys.executable, "-u", os.path.abspath(__file__), "tournament-worker",
                                        "--group", gid, "--brains", ",".join(names)], env=env)
             if known is not None:
-                tg(f"🆕 دخل البطولة: {', '.join(sorted(set(brains) - set(known))) or '-'}")
+                tg(f"🆕 دخل البطولة: {', '.join(sorted(set(brains) - set(known))) or '-'}", final=True)
             known = brains
         for gid, p in list(procs.items()):
             if p.poll() is not None:                           # a worker crashed: start it again next loop
@@ -1425,14 +1431,14 @@ def cmd_tournament(a):
         killed = tour_weekly_kill(rows, dead, time.time(), meta["start"])
         if killed:
             json.dump(dead, open(dead_f, "w"))
-            tg(f"⚔️ نهاية الأسبوع: {killed} مات لأنه آخر الترتيب.\n\n" + tour_text(*tour_board()))
+            tg(f"⚔️ نهاية الأسبوع: {killed} مات لأنه آخر الترتيب.\n\n" + tour_text(*tour_board()), final=True)
         STATUS["text"] = tour_text(rows, hold)
         local = datetime.now(ZoneInfo("Asia/Muscat"))
         day = local.strftime("%Y-%m-%d")
         if meta.get("last_report") != day and local.hour >= 20 and rows:
             meta["last_report"] = day
             json.dump(meta, open(meta_f, "w"))
-            tg("📊 تقرير اليوم\n" + tour_text(rows, hold))
+            tg("📊 تقرير اليوم\n" + tour_text(rows, hold), final=True)
         time.sleep(60)
 
 
@@ -1491,7 +1497,7 @@ def cmd_pod(a):
     budget = float(os.environ.get("BUDGET", "15"))       # $ per month
     spent = month_spend()
     if spent >= budget:
-        tg(f"🛑 ميزانية الشهر خلصت: صرفنا {spent:.2f}$ من {budget:.2f}$. ما بدأت تطوّر جديد.")
+        tg(f"🛑 ميزانية الشهر خلصت: صرفنا {spent:.2f}$ من {budget:.2f}$. ما بدأت تطوّر جديد.", final=True)
         print("budget exhausted"); return
     lever = " · ".join(x for x in (f"تجربة {EXP}" if EXP else "",
                                     f"أساليب مختلطة {','.join(MIX_INTERVALS)} سبوت/عقود" if MIXED else "",
@@ -1518,7 +1524,7 @@ def cmd_pod(a):
             break
         cost = (time.time() - t0) / 3600 * price
         if spent + cost >= budget:
-            tg(f"🛑 وقفت المحاولات: الصرف وصل {spent + cost:.2f}$ من ميزانية {budget:.2f}$")
+            tg(f"🛑 وقفت المحاولات: الصرف وصل {spent + cost:.2f}$ من ميزانية {budget:.2f}$", final=True)
             break
     if passed:
         final = time.time() + 1.2 * took <= deadline
@@ -1549,7 +1555,7 @@ def cmd_pod(a):
     tg(f"🧾 انتهت جلسة كرت الشاشة: {hours:.1f} ساعة · {cost:.2f}$ · الصرف هذا الشهر {spent + cost:.2f}$ من {budget:.2f}$\n"
        + ((f"✅ العقل الجديد في طريقه للتداول الورقي" if name == "latest" else f"✅ عقل تأكيد ناجح انحفظ باسم {name}")
           + f" (الاختبار: {ex.get('avg', 0):,.2f}$ مقابل الاحتفاظ {ex.get('hold', 0):,.2f}$)"
-          if passed else "💀 ما نجح ولا عقل هالمرة. الكرت ينطفي الحين."))
+          if passed else "💀 ما نجح ولا عقل هالمرة. الكرت ينطفي الحين."), final=True)
 
 
 def deliver_now(msg):
@@ -1591,6 +1597,7 @@ def pod_collect(a, t0, deadline, price, budget, spent):
     n = len([f for f in os.listdir(f"{CODE}/brains") if f.startswith(pre) and f[len(pre):-4].isdigit()
              and f.endswith(".npy")])
     found, tested, took, attempt = ses["found"], ses["tested"], 0.0, ses["attempt"]
+    winners = []                                        # passing brains of this session, for the final message
     target = int(os.environ.get("TARGET", "0"))          # stop once this many brains passed (0 = use all the time)
     while attempt < a.attempts and not (target and found >= target):
         attempt += 1
@@ -1598,7 +1605,7 @@ def pod_collect(a, t0, deadline, price, budget, spent):
             tg(f"⏱️ الوقت ما يكفي لمحاولة {attempt}، أسلّم اللي عندي")
             break
         if spent + hours_before * price + (time.time() - t0) / 3600 * price >= budget:
-            tg("🛑 الميزانية وصلت حدها، أسلّم اللي عندي")
+            tg("🛑 الميزانية وصلت حدها، أسلّم اللي عندي", final=True)
             break
         t_att = time.time()
         a.seed, a.final, a.ckpt_tag = ses["seed_base"] + attempt, False, f"{ses['seed_base']}_a{attempt}"
@@ -1625,6 +1632,8 @@ def pod_collect(a, t0, deadline, price, budget, spent):
                    f"\nالأسلوب: شموع {sty['interval']} · {'عقود شراء/بيع' if sty['short'] else 'سبوت شراء فقط'}"
                    f" · تقريباً {ex.get('monthly', 0):+.2%} شهرياً")
                 deliver_now(f"[pod] {pre}{n} passed the exam")
+                winners.append((ex["avg"], f"{pre}{n}", sty["interval"], bool(sty["short"]), ex.get("monthly", 0), ex["wins"],
+                                ex["coins"], ex["hold"]))
         ses.update(attempt=attempt, found=found, tested=tested, hours=hours_before + (time.time() - t0) / 3600)
         json.dump(ses, open(ses_path, "w"))
     hours = hours_before + (time.time() - t0) / 3600
@@ -1636,7 +1645,17 @@ def pod_collect(a, t0, deadline, price, budget, spent):
             f.write("date,hours,cost,interval,result\n")
         f.write(f"{NOW.strftime('%Y-%m-%d')},{hours:.2f},{cost:.2f},{INTERVAL},collected:{found}/{tested}\n")
     shutil.rmtree(f"{STATE}/ckpt", ignore_errors=True)    # session delivered: next pod starts fresh
-    tg(f"🧾 انتهت جلسة الجمع: {hours:.1f} ساعة · {cost:.2f}$ · نجح {found} عقل من {tested} في الاختبار النهائي")
+    lines = [f"🧾 النتيجة النهائية{' (' + EXP + ')' if EXP else ''}: نجح {found} عقل من {tested} في الاختبار النهائي",
+             f"⏱️ {hours:.1f} ساعة · 💵 {cost:.2f}$ · الصرف هذا الشهر {month_spend():.2f}$"]
+    if winners:
+        lines.append(f"📦 الاحتفاظ بنفس الفترة: {winners[0][7]:,.0f}$")
+        lines.append("🏆 أفضل العقول:")
+        for avg, name, iv, short, mo, w, c, _ in sorted(winners, reverse=True)[:5]:
+            side = ("شراء/بيع" if short else "شراء فقط")
+            lines.append(f"• {name}: {avg:,.0f}$ ({mo:+.1%} شهرياً) · شموع {iv} · {side} · ربح في {w}/{c}")
+    else:
+        lines.append("ما نجح ولا عقل هالمرة.")
+    tg("\n".join(lines), final=True)
 
 
 # ---------------------------------------------------------------- main

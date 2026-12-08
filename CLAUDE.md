@@ -105,7 +105,7 @@ Commands: `download | evolve [--final] | test | paper | auto | pod`.
   every TOUR_DAYS (7) the last living brain dies until one champion is left. State in
   $STATE/reports/tournament/ (group_*.json, dead.json, tournament.json). New brains in the repo join
   automatically with a fresh $1,000. Daily report 20:00 Muscat, /status = leaderboard.
-- Telegram (optional): `TELEGRAM_BOT_TOKEN`; first chat to send /start becomes owner (saved in
+- Telegram (optional): only FINAL results by default (tg(..., final=True): session result with the best brains, budget stops, paper/tournament reports); TG_VERBOSE=1 = every run/attempt. `TELEGRAM_BOT_TOKEN`; first chat to send /start becomes owner (saved in
   reports/telegram_owner.json) or `TELEGRAM_CHAT_ID`. /status replies with the latest status.
 - Outputs in `$STATE_DIR`: brains/*.npy, reports/evo/log.csv, reports/test_last_6m.txt,
   reports/paper5m.out, reports/paper_state.json.

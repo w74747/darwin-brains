@@ -656,3 +656,17 @@ def test_fred_needs_key_and_never_shows_it(fx1, monkeypatch, capsys):
     with pytest.raises(SystemExit) as e:
         fx1.download_fred()
     assert "SECRETKEY123" not in str(e.value) and "SECRETKEY123" not in capsys.readouterr().out
+
+
+def test_telegram_sends_only_final_results(evo, monkeypatch):
+    sent = []
+    monkeypatch.setattr(evo, "TG_TOKEN", "x")
+    monkeypatch.setattr(evo, "tg_owner", lambda: "1")
+    monkeypatch.setattr(evo, "_tg_call", lambda method, data, **k: sent.append(data["text"]))
+    monkeypatch.setattr(evo, "TG_VERBOSE", False)
+    evo.tg("run 3 gen 250 ...")
+    evo.tg("🧾 final", final=True)
+    assert sent == ["🧾 final"] and evo.STATUS["text"] == "🧾 final"
+    monkeypatch.setattr(evo, "TG_VERBOSE", True)
+    evo.tg("detail")
+    assert sent[-1] == "detail"
