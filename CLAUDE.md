@@ -71,6 +71,11 @@ Commands: `download | evolve [--final] | test | paper | auto | pod`.
   2h/4h, SHORT=1 (+SHORT_DZ dead zone; long/cash/short, futures-style, paper only, funding not modelled;
   use FEE=0.0005), FEATURES=v2 (16 inputs: + 288-candle trend, sma400, BTC 24/288 trend). config() is
   saved in every brain json; a brain must trade with the settings it was born with.
+- FEATURES=v3 (24 inputs) = v2 + buy1/buy12 (taker-buy share = buy vs sell pressure), whale (z-score of
+  average $ per trade), liq (z-score of $ volume), eth24, breadth (share of the coins rising over 24
+  candles), vsbtc (r24 - btc24), fund (futures funding rate x1e4, monthly zips from data.binance.vision +
+  fapi for the latest). Data CSVs now keep KCOLS (qv, n, tb); old files without tb are re-downloaded.
+  Not available for free: historical order book, on-chain whale wallets, news.
 - MIXED=1: the trading style is in the genes (2 extra genes): candle size from MIX_INTERVALS
   (default 15m,1h,4h) x market (spot long-only FEE, or futures long/short FUT_FEE=0.0005). Population is
   scored per style (score() takes {style: sets}); children inherit the style, 5% re-draw it; the exam
@@ -103,7 +108,7 @@ open, RunPod signed in) Claude may start, stop, terminate and switch RunPod pods
 available GPU on the PyTorch template (CUDA 13.2 tag worked; 12.8 gave "no instances"), with
 overrides = start command from README/run.sh and env GITHUB_TOKEN/TELEGRAM_BOT_TOKEN as
 `{{ RUNPOD_SECRET_github_token|telegram_token }}`, TELEGRAM_CHAT_ID=1619407052, GPU_PRICE=<price>,
-BUDGET=15, RENT=2, INTERVAL=5m, MAX_HOURS=8. Never add credit, exceed BUDGET, touch secret values
+BUDGET=25 (raised from 15 by Abdullah 2026-12-08; he tops up the RunPod balance himself), RENT=2, MAX_HOURS=2-4. Never add credit, exceed BUDGET, touch secret values
 or trade real money. Report every start/stop with reason and cost.
 
 ## Rules (do not break)

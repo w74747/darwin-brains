@@ -31,6 +31,9 @@ BRAINS = os.path.join(STATE, "brains")
 REPORTS = os.path.join(STATE, "reports")
 API = "https://data-api.binance.vision/api/v3/klines"   # public market-data mirror of api.binance.com
 BULK = "https://data.binance.vision/data/spot/monthly/klines"   # monthly zip archives (fast for small candles)
+FUND_BULK = "https://data.binance.vision/data/futures/um/monthly/fundingRate"   # futures funding, monthly zips
+FUND_API = "https://fapi.binance.com/fapi/v1/fundingRate"                       # latest funding (public)
+KCOLS = ["t", "o", "h", "l", "c", "v", "ct", "qv", "n", "tb"]   # + quote volume, trade count, taker-buy volume
 CODE = os.path.dirname(os.path.abspath(__file__))        # the repo: delivered brains + cost ledger live here
 
 # candle size: 5m for fast scalping (default). Feature windows are counted in candles, not hours.
@@ -65,7 +68,9 @@ MIN_RETURN = float(os.environ.get("MIN_RETURN", "0"))  # yearly return a brain m
 SHORT = os.environ.get("SHORT") == "1"                  # 1 = may also bet on a fall (futures-style short, paper only)
 SHORT_DZ = float(os.environ.get("SHORT_DZ", "0.5"))     # |output| below this = cash (only with SHORT)
 FEATURES = os.environ.get("FEATURES", "v1")             # v2 = + long trend, BTC market trend (16 inputs)
-WARMUP = 420 if FEATURES == "v2" else 100               # candles needed before the first decision
+#                                                         v3 = v2 + buy/sell pressure, whales, liquidity,
+#                                                              market breadth, ETH, strength vs BTC, funding (24)
+WARMUP = 420 if FEATURES in ("v2", "v3") else 100       # candles needed before the first decision
 # MIXED=1: the trading style is in the genes, evolution finds where the profit is.
 # Two extra genes: candle size (one of MIX_INTERVALS) and market (spot long-only 0.1% fee, or futures
 # long/short FUT_FEE). Children inherit the style; it mutates now and then; losing styles die out.
@@ -192,7 +197,7 @@ def fetch_klines(symbol, start_ms, end_ms=None, limit=1000):
             break
         time.sleep(0.15)
     df = pd.DataFrame(rows, columns=["t", "o", "h", "l", "c", "v", "ct", "qv", "n", "tb", "tq", "x"])
-    df = df[["t", "o", "h", "l", "c", "v", "ct"]].astype(float)
+    df = df[KCOLS].astype(float)
     df["t"] = df["t"].astype("int64")
     df["ct"] = df["ct"].astype("int64")
     return df
@@ -206,10 +211,10 @@ def parse_bulk(raw):
     """one monthly zip from data.binance.vision -> DataFrame (t, o, h, l, c, v, ct) in ms"""
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
         txt = z.read(z.namelist()[0]).decode()
-    rows = [r.split(",")[:7] for r in txt.strip().splitlines()]
+    rows = [r.split(",")[:10] for r in txt.strip().splitlines()]
     if rows and not rows[0][0].isdigit():               # some archives have a header row
         rows = rows[1:]
-    df = pd.DataFrame(rows, columns=["t", "o", "h", "l", "c", "v", "ct"]).astype(float)
+    df = pd.DataFrame(rows, columns=KCOLS).astype(float)
     for k in ("t", "ct"):                               # archives from 2025 use microseconds
         df[k] = np.where(df[k] > 1e14, df[k] // 1000, df[k]).astype("int64")
     return df
@@ -242,7 +247,7 @@ def fetch_bulk(symbol, start_ms):
         m += 1
     with ThreadPoolExecutor(max_workers=8) as ex:
         parts = [p for p in ex.map(_fetch_month, months) if p is not None]   # map keeps month order
-    return pd.concat(parts) if parts else pd.DataFrame(columns=["t", "o", "h", "l", "c", "v", "ct"])
+    return pd.concat(parts) if parts else pd.DataFrame(columns=KCOLS)
 
 
 def cmd_download(a):
@@ -259,10 +264,10 @@ def cmd_download(a):
         path = data_path(s)
         print(f"downloading {s} {INTERVAL} ...", end=" ", flush=True)
         try:
-            if os.path.exists(path):                    # refresh: keep old candles, fetch only new ones
-                old = pd.read_csv(path)
+            old = pd.read_csv(path) if os.path.exists(path) else None
+            if old is not None and "tb" in old.columns:  # refresh: keep old candles, fetch only new ones
                 start = int(old.t.iloc[-1]) + BAR_MS
-            else:
+            else:                                       # new, or an old file without buy/sell volume
                 old, start = None, ms(TRAIN_START)
             bulk = fetch_bulk(s, start) if (NOW.timestamp() * 1000 - start) > 40 * 86400_000 else None
             if bulk is not None and len(bulk):
@@ -275,6 +280,69 @@ def cmd_download(a):
             print(f"{len(df)} candles")
         except Exception as e:
             print("failed:", e)
+    if FEATURES == "v3" and not getattr(a, "_fund", False):
+        a._fund = True                                  # funding does not depend on the candle size
+        for s in a.coins:
+            print(f"downloading {s} futures funding ...", end=" ", flush=True)
+            try:
+                print(f"{len(download_funding(s))} funding times")
+            except Exception as e:
+                print("failed (the input will be 0):", e)
+
+
+def fund_path(symbol):
+    return f"{DATA}/{symbol}_funding.csv"
+
+
+def _parse_funding(raw):
+    """monthly fundingRate zip -> DataFrame (t ms, rate)"""
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+        txt = z.read(z.namelist()[0]).decode()
+    rows = [r.split(",") for r in txt.strip().splitlines()]
+    rows = [r for r in rows if r and r[0].isdigit()]    # skip the header
+    return pd.DataFrame(dict(t=[int(r[0]) for r in rows], rate=[float(r[-1]) for r in rows]))
+
+
+def download_funding(symbol):
+    """futures funding rate history: monthly zips + the latest from the futures API (if reachable)"""
+    from concurrent.futures import ThreadPoolExecutor
+    path = fund_path(symbol)
+    old = pd.read_csv(path) if os.path.exists(path) else pd.DataFrame(columns=["t", "rate"])
+    m = (pd.Timestamp(int(old.t.iloc[-1]), unit="ms") if len(old) else pd.Timestamp(TRAIN_START)).to_period("M")
+    last = (pd.Timestamp(NOW.replace(tzinfo=None)) - pd.DateOffset(months=1)).to_period("M")
+    urls = []
+    while m <= last:
+        urls.append(f"{FUND_BULK}/{symbol}/{symbol}-fundingRate-{m}.zip")
+        m += 1
+
+    def get(u):
+        try:
+            with urllib.request.urlopen(u, timeout=60) as r:
+                return _parse_funding(r.read())
+        except Exception:
+            return None
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        parts = [p for p in ex.map(get, urls) if p is not None]
+    parts = [old] + parts
+    try:
+        parts.append(fetch_funding_live(symbol, int(max(p.t.max() for p in parts if len(p)) if any(len(p) for p in parts)
+                                                    else ms(TRAIN_START))))
+    except Exception:
+        pass                                            # futures API blocked here: monthly files only
+    df = pd.concat([p for p in parts if len(p)]).drop_duplicates("t").sort_values("t")
+    df.to_csv(path, index=False)
+    return df
+
+
+def fetch_funding_live(symbol, start_ms=None):
+    url = f"{FUND_API}?symbol={symbol}&limit=1000" + (f"&startTime={start_ms}" if start_ms else "")
+    with urllib.request.urlopen(url, timeout=30) as r:
+        rows = json.loads(r.read())
+    return pd.DataFrame(dict(t=[int(x["fundingTime"]) for x in rows], rate=[float(x["fundingRate"]) for x in rows]))
+
+
+def load_funding(symbol):
+    return pd.read_csv(fund_path(symbol)) if os.path.exists(fund_path(symbol)) else None
 
 
 def load(symbol, start, end):
@@ -283,8 +351,9 @@ def load(symbol, start, end):
 
 
 # ---------------------------------------------------------------- features
-def features(df, btc=None):
-    """btc: BTCUSDT candles (t, c) for the market-trend inputs of FEATURES=v2"""
+def features(df, btc=None, fund=None):
+    """btc: market table (t, c = BTC close; v3 also eth, breadth). fund: funding history (t, rate), v3 only.
+    Every input at candle i only uses candles <= i (no look-ahead, tested)."""
     c, v = df.c, df.v.clip(lower=1e-9)
     lr = np.log(c).diff()
     f = pd.DataFrame(index=df.index)
@@ -301,13 +370,34 @@ def features(df, btc=None):
     f["volz"] = (lv - lv.rolling(72).mean()) / lv.rolling(72).std().replace(0, 1)
     hr = (df.t // 3600_000) % 24
     f["hs"], f["hc"] = np.sin(2 * np.pi * hr / 24), np.cos(2 * np.pi * hr / 24)
-    if FEATURES == "v2":
+    if FEATURES in ("v2", "v3"):
         f["r288"] = np.log(c / c.shift(288)) / (BAR_VOL * np.sqrt(288))          # the big trend
         f["sma400"] = (c / c.rolling(400).mean() - 1) / (10 * BAR_VOL)
         b = (btc if btc is not None else df)[["t", "c"]]
         bc = pd.Series(df.t.map(dict(zip(b.t, b.c))).to_numpy(), index=df.index).ffill()
         f["btc24"] = np.log(bc / bc.shift(24)) / (BAR_VOL * np.sqrt(24))          # what the whole market does
         f["btc288"] = np.log(bc / bc.shift(288)) / (BAR_VOL * np.sqrt(288))
+    if FEATURES == "v3":
+        if "tb" not in df.columns:
+            raise SystemExit("FEATURES=v3 needs buy/sell volume: run  python evo.py download  again")
+        vv, tb = df.v.clip(lower=1e-12), df.tb
+        f["buy1"] = (tb / vv - 0.5) * 4                                           # buy vs sell pressure, now
+        f["buy12"] = (tb.rolling(12).sum() / vv.rolling(12).sum() - 0.5) * 8      # ... over 12 candles
+        ats = np.log((df.qv / df.n.clip(lower=1)).clip(lower=1e-9))               # average trade size in $
+        f["whale"] = (ats - ats.rolling(288).mean()) / ats.rolling(288).std().replace(0, 1)
+        lq = np.log(df.qv.clip(lower=1e-9))                                       # liquidity: $ traded
+        f["liq"] = (lq - lq.rolling(288).mean()) / lq.rolling(288).std().replace(0, 1)
+        b = btc if btc is not None else pd.DataFrame(dict(t=df.t, c=df.c, eth=df.c, breadth=0.0))
+        m = df[["t"]].merge(b, on="t", how="left").ffill()
+        f["eth24"] = np.log(m.eth / m.eth.shift(24)).to_numpy() / (BAR_VOL * np.sqrt(24))
+        f["breadth"] = m.breadth.to_numpy() * 2                                   # how many coins are rising
+        f["vsbtc"] = f["r24"] - f["btc24"]                                        # stronger or weaker than BTC
+        if fund is not None and len(fund):
+            fr = pd.merge_asof(df[["t"]], fund.sort_values("t")[["t", "rate"]].astype({"t": "int64"}),
+                               on="t", direction="backward").rate
+            f["fund"] = (fr.fillna(0) * 1e4).to_numpy()                           # 1 = 0.01% per 8 h (normal)
+        else:
+            f["fund"] = 0.0
     X = f.clip(-5, 5).to_numpy(np.float32)
     nxt = (c.shift(-1) / c - 1).to_numpy(np.float32)   # return of the NEXT bar
     ok = ~np.isnan(X).any(1) & ~np.isnan(nxt)
@@ -315,7 +405,7 @@ def features(df, btc=None):
     return X, nxt, ok
 
 
-N_FEAT = 16 if FEATURES == "v2" else 12
+N_FEAT = {"v2": 16, "v3": 24}.get(FEATURES, 12)
 
 
 # ---------------------------------------------------------------- brains
@@ -378,22 +468,36 @@ def prep_mixed(coins, final=False):
     return out
 
 
-def _btc(start, end):
-    """BTC candles for the market-trend inputs (FEATURES=v2 only)"""
-    if FEATURES == "v2" and os.path.exists(data_path("BTCUSDT")):
+def market_table(dfs):
+    """the whole market on one time axis: t, c (BTC close), eth (ETH close), breadth (-1..1: how many of
+    the coins rose over the last 24 candles). dfs: {symbol: candles}"""
+    closes = pd.concat({s: d.set_index("t").c for s, d in dfs.items()}, axis=1).sort_index()
+    up = np.sign(np.log(closes / closes.shift(24)))
+    out = pd.DataFrame(index=closes.index)
+    out["c"] = closes["BTCUSDT"] if "BTCUSDT" in closes else closes.iloc[:, 0]
+    out["eth"] = closes["ETHUSDT"] if "ETHUSDT" in closes else out["c"]
+    out["breadth"] = up.mean(axis=1)                    # NaN coins (not listed yet) are left out
+    return out.reset_index().rename(columns={"index": "t"})
+
+
+def _btc(start, end, coins=None):
+    """market inputs (FEATURES v2/v3): BTC close, and for v3 ETH + market breadth of all coins"""
+    if FEATURES not in ("v2", "v3") or not os.path.exists(data_path("BTCUSDT")):
+        return None
+    if FEATURES == "v2":
         return load("BTCUSDT", start, end)[["t", "c"]]
-    return None
+    return market_table({s: load(s, start, end) for s in (coins or COINS) if os.path.exists(data_path(s))})
 
 
 def prep_train(coins, final=False):
     sets = []
     end = TEST_END if final else TRAIN_END
-    btc = _btc(TRAIN_START, end)
+    btc = _btc(TRAIN_START, end, coins)
     for s in coins:
         if not os.path.exists(data_path(s)):
             continue
         df = load(s, TRAIN_START, end)
-        X, nxt, ok = features(df, btc)
+        X, nxt, ok = features(df, btc, load_funding(s) if FEATURES == "v3" else None)
         month = pd.to_datetime(df.t, unit="ms").dt.to_period("M").astype(str)
         mid = pd.factorize(month)[0]
         held = (mid % 4 == 3)                            # every 4th month is held out (interleaved)
@@ -749,12 +853,12 @@ def cmd_test(a, brain=None, quiet=False):
 def _exam(a, g, quiet, cfg):
     os.makedirs(REPORTS, exist_ok=True)
     lines, finals, holds, per_coin = [], [], [], {}
-    btc = _btc(TEST_START, TEST_END)
+    btc = _btc(TEST_START, TEST_END, a.coins)
     for s in a.coins:
         if not os.path.exists(data_path(s)):
             continue
         df = load(s, TEST_START, TEST_END)
-        X, nxt, ok = features(df, btc)
+        X, nxt, ok = features(df, btc, load_funding(s) if FEATURES == "v3" else None)
         ok &= df.t.to_numpy() >= ms(TEST_START)
         pos = think(g, X, cfg["short"])
         p = pnl_bars(pos, np.nan_to_num(nxt), cfg["fee"])[0][ok]
@@ -924,11 +1028,14 @@ def tour_step(acc, pos_new, price, fee):
     return acc
 
 
-def tour_tick(st, G, dfs, dead):
+def tour_tick(st, G, dfs, dead, funds=None):
     """one closed candle for every brain of a worker: decide per coin, mark accounts, apply the 35% death"""
-    btc = dfs["BTCUSDT"][["t", "c"]] if "BTCUSDT" in dfs else None
+    if FEATURES == "v3":
+        btc = market_table(dfs)
+    else:
+        btc = dfs["BTCUSDT"][["t", "c"]] if "BTCUSDT" in dfs else None
     for s, df in dfs.items():
-        X, _, _ = features(df, btc)
+        X, _, _ = features(df, btc, (funds or {}).get(s))
         price = float(df.c.iloc[-1])
         st["hold"].setdefault(s, price)                               # buy & hold benchmark from the start
         st.setdefault("last", {})[s] = price
@@ -974,7 +1081,14 @@ def tour_worker(gid, names):
             for s in COINS:
                 df = fetch_klines(s, now - (WARMUP + 150) * BAR_MS)
                 dfs[s] = df[df.ct < now].reset_index(drop=True)          # closed candles only
-            tour_tick(st, G, dfs, dead)
+            funds = {}
+            if FEATURES == "v3":                                          # latest funding, same as in training
+                for s in COINS:
+                    try:
+                        funds[s] = fetch_funding_live(s, now - 3 * 86400_000)
+                    except Exception:
+                        funds[s] = load_funding(s)
+            tour_tick(st, G, dfs, dead, funds)
             st["updated"] = time.time()
             tmp = path + ".tmp"
             json.dump(st, open(tmp, "w")); os.replace(tmp, path)
