@@ -40,7 +40,19 @@ if [ -d repo/.git ]; then git -C repo remote set-url origin "$REPO"; git -C repo
 cd repo
 pip install -q numpy pandas
 
-python -u evo.py pod ${EVO_ARGS:-}
+python -u evo.py pod ${EVO_ARGS:-} 2>&1 | tee /workspace/pod.log
+RC=${PIPESTATUS[0]}
+TAG="${EXP:+_$EXP}"
+if [ "$RC" != "0" ]; then
+  # the session crashed: keep the last lines of its log (secrets masked) and its cost, so nothing is lost
+  mkdir -p ledger
+  tail -n 150 /workspace/pod.log | sed -E 's#x-access-token:[^@]*@#x-access-token:***@#g; s#(api_key|token|key)=[^& ]+#\1=***#gI' \
+    > "ledger/crash${TAG}.txt"
+  H=$(python3 -c "import time,os; print(round((time.time()-float(os.environ['POD_START']))/3600,2))")
+  C=$(python3 -c "print(round($H*float('${GPU_PRICE:-0.34}'),2))")
+  [ -f "ledger/spend${TAG}.csv" ] || echo "date,hours,cost,interval,result" > "ledger/spend${TAG}.csv"
+  echo "$(date -u +%F),$H,$C,${INTERVAL:-5m},crashed:rc$RC" >> "ledger/spend${TAG}.csv"
+fi
 
 # deliver: the cost ledger always, the brain(s) only if one passed the exam
 B="${BRAIN_NAME:-latest}"

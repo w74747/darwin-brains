@@ -588,7 +588,7 @@ def test_fx_scale_fixes_point_size():
                            ct=[1, 2], qv=[1, 1], n=[1, 1], tb=[0.5, 0.5]))
     out = m.fx_scale("XAUUSD", df.copy())
     assert np.isclose(out.c.iloc[0], 2660)
-    with pytest.raises(SystemExit):
+    with pytest.raises(ValueError):
         m.fx_scale("EURUSD", df.assign(c=[7.0, 7.0]))
 
 
@@ -670,3 +670,18 @@ def test_telegram_sends_only_final_results(evo, monkeypatch):
     monkeypatch.setattr(evo, "TG_VERBOSE", True)
     evo.tg("detail")
     assert sent[-1] == "detail"
+
+
+def test_mixed_survives_a_missing_candle_size(mixed):
+    m = mixed
+    os.remove(m.data_path("AAAUSDT")) if False else None
+    m.use_interval("2h")
+    for s in ("AAAUSDT", "BBBUSDT"):
+        os.remove(m.data_path(s))                            # no 2h data at all
+    m.use_interval("1h")
+    sets = m.prep_mixed(["AAAUSDT", "BBBUSDT"])
+    assert sorted(sets) == [0, 1]                            # only the 1h styles
+    G = np.random.default_rng(1).normal(0, 0.5, (6, m.genome_size())).astype(np.float32)
+    G[:, -2] = [-1.4, -1.4, -1.4, 1.4, 1.4, 1.4]
+    fit, per, dd = m.score(G, sets, "tr")
+    assert (fit[3:] == -1).all() and (dd[3:] == 1).all() and np.isfinite(fit[:3]).all()

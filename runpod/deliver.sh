@@ -9,7 +9,7 @@ B="${BRAIN_NAME:-latest}"
 git config user.name "darwin-brains pod"
 git config user.email "w74747@users.noreply.github.com"
 shopt -s nullglob
-for f in ledger/*.csv "brains/$B.npy" "brains/$B.json" "brains/${B}_exam.npy" \
+for f in ledger/*.csv ledger/*.txt "brains/$B.npy" "brains/$B.json" "brains/${B}_exam.npy" \
          brains/candidate_*.npy brains/candidate_*.json; do
   [ -e "$f" ] && git add -f -- "$f"
 done

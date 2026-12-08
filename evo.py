@@ -358,7 +358,7 @@ def _duka_get(url):
         except Exception:
             pass
         time.sleep(1 + 2 * attempt)
-    raise RuntimeError(f"download failed: {url}")
+    return None                                         # gave up on this file; the caller counts it
 
 
 def fetch_fx(symbol, start_ms):
@@ -380,8 +380,22 @@ def fetch_fx(symbol, start_ms):
                 base = int(d.timestamp() * 1000)
                 jobs.append((f"{DUKA}/{symbol}/{d.year}/{d.month - 1:02d}/{d.day:02d}/BID_candles_min_1.bi5", base))
             d += pd.Timedelta(days=1)
-    with ThreadPoolExecutor(max_workers=16) as ex:
-        parts = list(ex.map(lambda j: parse_duka(_duka_get(j[0]), j[1], point), jobs))
+    def one(j):
+        raw = _duka_get(j[0])
+        if raw is None:
+            return None
+        try:
+            return parse_duka(raw, j[1], point)
+        except Exception:
+            return None
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        got = list(ex.map(one, jobs))
+    bad = sum(p is None for p in got)
+    if bad:
+        print(f"{symbol}: {bad} of {len(jobs)} files could not be read", flush=True)
+    if bad > len(jobs) * 0.2:
+        raise RuntimeError(f"too many missing files ({bad}/{len(jobs)})")
+    parts = [p for p in got if p is not None]
     df = pd.concat([p for p in parts if len(p)]) if any(len(p) for p in parts) else pd.DataFrame(columns=["t", "o", "h", "l", "c", "v"])
     return fx_scale(symbol, fx_resample(df))
 
@@ -400,7 +414,7 @@ def fx_scale(symbol, df):
                     df[k] = df[k] * f
                 df["qv"] = df.v * df.c
             return df
-    raise SystemExit(f"{symbol}: prices look wrong (median {med:g}), not using them")
+    raise ValueError(f"{symbol}: prices look wrong (median {med:g}), not using them")
 
 
 def fx_resample(df):
@@ -608,13 +622,18 @@ def prep_mixed(coins, final=False):
     out, keep = {}, INTERVAL
     for iv in MIX_INTERVALS:
         use_interval(iv)
-        base = prep_train(coins, final)
+        base = prep_train(coins, final, allow_empty=True)
+        if not base:
+            print(f"no {iv} data: brains born with {iv} candles die in this session", flush=True)
+            continue
         for i, (siv, m) in enumerate(styles()):
             if siv == iv:
                 c = style_config(i)
                 out[i] = [dict(d, fee=fee_of(d["sym"], c["fee"]) if MARKET == "forex" else c["fee"],
                                short=c["short"], bpd=BARS_PER_DAY) for d in base]
     use_interval(keep)
+    if not out:
+        sys.exit("no data for any candle size. run:  python evo.py download")
     return out
 
 
@@ -721,7 +740,7 @@ def _btc(start, end, coins=None):
     return market_table({s: load(s, start, end) for s in (coins or COINS) if os.path.exists(data_path(s))})
 
 
-def prep_train(coins, final=False):
+def prep_train(coins, final=False, allow_empty=False):
     sets = []
     end = TEST_END if final else TRAIN_END
     btc = _btc(TRAIN_START, end, coins)
@@ -736,7 +755,7 @@ def prep_train(coins, final=False):
         sets.append(dict(sym=s, X=X, nxt=np.nan_to_num(nxt), tr=ok & ~held, va=ok & held))
         if MARKET == "forex":
             sets[-1]["fee"] = fee_of(s)                     # each pair has its own spread
-    if not sets:
+    if not sets and not allow_empty:
         sys.exit("no data. run:  python evo.py download")
     return sets
 
@@ -850,8 +869,13 @@ def score(G, sets, key):
     if isinstance(sets, dict):
         st = style_of(G)
         fit, per, dd, act = np.zeros(len(G)), None, np.zeros(len(G)), np.zeros(len(G))
+        ncoin = len(next(iter(sets.values())))
         for i in np.unique(st):
             idx = np.where(st == i)[0]
+            if int(i) not in sets:                      # a style without data this session: these brains die
+                per = np.zeros((len(G), ncoin)) if per is None else per
+                fit[idx], per[idx], dd[idx], act[idx] = -1.0, -1.0, 1.0, 0.0
+                continue
             f, p, d = score(G[idx], sets[int(i)], key)
             per = np.zeros((len(G), p.shape[1])) if per is None else per
             fit[idx], per[idx], dd[idx], act[idx] = f, p, d, LAST_ACTIVITY
