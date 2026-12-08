@@ -71,6 +71,11 @@ Commands: `download | evolve [--final] | test | paper | auto | pod`.
   2h/4h, SHORT=1 (+SHORT_DZ dead zone; long/cash/short, futures-style, paper only, funding not modelled;
   use FEE=0.0005), FEATURES=v2 (16 inputs: + 288-candle trend, sma400, BTC 24/288 trend). config() is
   saved in every brain json; a brain must trade with the settings it was born with.
+- FEATURES=v3 (24 inputs) = v2 + buy1/buy12 (taker-buy share = buy vs sell pressure), whale (z-score of
+  average $ per trade), liq (z-score of $ volume), eth24, breadth (share of the coins rising over 24
+  candles), vsbtc (r24 - btc24), fund (futures funding rate x1e4, monthly zips from data.binance.vision +
+  fapi for the latest). Data CSVs now keep KCOLS (qv, n, tb); old files without tb are re-downloaded.
+  Not available for free: historical order book, on-chain whale wallets, news.
 - MIXED=1: the trading style is in the genes (2 extra genes): candle size from MIX_INTERVALS
   (default 15m,1h,4h) x market (spot long-only FEE, or futures long/short FUT_FEE=0.0005). Population is
   scored per style (score() takes {style: sets}); children inherit the style, 5% re-draw it; the exam
