@@ -1,63 +1,63 @@
-2026-12-08 22:46 UTC · attempt 24 done (2 min), passed 1/72
-hours since start: 0.62
+2026-12-08 22:46 UTC · attempt 25 done (1 min), passed 1/75
+hours since start: 0.63
 
-BTCUSDT   bot $    979.42   hold $    734.54   trades 19
-ETHUSDT   bot $  1,081.33   hold $    840.41   trades 27
-BNBUSDT   bot $    965.07   hold $    724.87   trades 10
-SOLUSDT   bot $    976.27   hold $    885.49   trades 30
-XRPUSDT   bot $  1,031.17   hold $    681.51   trades 25
-ADAUSDT   bot $  1,095.61   hold $    783.06   trades 39
-DOGEUSDT  bot $    910.83   hold $    558.78   trades 24
-LTCUSDT   bot $    971.56   hold $    825.53   trades 16
-LINKUSDT  bot $  1,025.00   hold $    930.64   trades 10
-AVAXUSDT  bot $  1,103.70   hold $    846.73   trades 32
-DOTUSDT   bot $  1,002.16   hold $    542.83   trades 44
-TRXUSDT   bot $  1,000.00   hold $    815.48   trades 0
+BTCUSDT   bot $    761.88   hold $    734.54   trades 4
+ETHUSDT   bot $    867.45   hold $    840.41   trades 6
+BNBUSDT   bot $    745.70   hold $    724.87   trades 2
+SOLUSDT   bot $    859.44   hold $    885.49   trades 6
+XRPUSDT   bot $    598.67   hold $    681.51   trades 8
+ADAUSDT   bot $    711.00   hold $    783.06   trades 12
+DOGEUSDT  bot $    559.95   hold $    558.78   trades 4
+LTCUSDT   bot $    847.90   hold $    825.53   trades 2
+LINKUSDT  bot $    951.45   hold $    930.64   trades 2
+AVAXUSDT  bot $    901.92   hold $    846.73   trades 8
+DOTUSDT   bot $    496.34   hold $    542.83   trades 6
+TRXUSDT   bot $    822.22   hold $    815.48   trades 0
 
-average   bot $  1,011.84   hold $    764.16
-best brain on last 6 months (AVAXUSDT): $1,000 -> $1,103.70
-months: 2026-06 +2.6%  2026-07 -0.1%  2026-08 +0.0%  2026-09 +0.0%  2026-10 +0.0%  2026-11 -1.7%  2026-12 +0.4%  ->  2/7 profitable (needs more than half)
-average trades per coin 23.0 (needs >= 6: an idle brain is not a skilled one)
-profitable on 6/12 coins, needs average > $1,002.00 (rent $2)  ->  FAILED (this brain dies)
-style 4h spot long-only, fee 0.100%  ->  about +0.20% a month
-days: average +0.006%/day, best +1.38%, worst -0.94%, 2 of 184 days above +1.0%, 0 below -1.0%
-BTCUSDT   bot $    737.69   hold $    734.54   trades 129
-ETHUSDT   bot $    908.08   hold $    840.41   trades 145
-BNBUSDT   bot $    749.45   hold $    724.87   trades 129
-SOLUSDT   bot $  1,183.80   hold $    885.49   trades 137
-XRPUSDT   bot $    762.72   hold $    681.51   trades 149
-ADAUSDT   bot $    944.42   hold $    783.06   trades 169
-DOGEUSDT  bot $    597.10   hold $    558.78   trades 163
-LTCUSDT   bot $    917.87   hold $    825.53   trades 163
-LINKUSDT  bot $  1,051.02   hold $    930.64   trades 171
-AVAXUSDT  bot $    925.51   hold $    846.73   trades 165
-DOTUSDT   bot $    703.58   hold $    542.83   trades 189
-TRXUSDT   bot $    868.27   hold $    815.48   trades 64
-
-average   bot $    862.46   hold $    764.16
-best brain on last 6 months (SOLUSDT): $1,000 -> $1,183.80
-months: 2026-06 +0.7%  2026-07 +0.4%  2026-08 +19.1%  2026-09 +18.4%  2026-10 -13.5%  2026-11 -17.6%  2026-12 -14.6%  ->  4/7 profitable (needs more than half)
-average trades per coin 147.8 (needs >= 6: an idle brain is not a skilled one)
-profitable on 2/12 coins, needs average > $1,002.00 (rent $2)  ->  FAILED (this brain dies)
-style 4h futures long/short, fee 0.050%  ->  about -2.44% a month
-days: average -0.041%/day, best +11.66%, worst -14.59%, 46 of 184 days above +1.0%, 49 below -1.0%
-BTCUSDT   bot $    817.36   hold $    734.54   trades 182
-ETHUSDT   bot $    705.40   hold $    840.41   trades 162
-BNBUSDT   bot $    785.48   hold $    724.87   trades 176
-SOLUSDT   bot $    834.90   hold $    885.49   trades 188
-XRPUSDT   bot $    764.94   hold $    681.51   trades 218
-ADAUSDT   bot $    553.34   hold $    783.06   trades 194
-DOGEUSDT  bot $    512.84   hold $    558.78   trades 214
-LTCUSDT   bot $    817.02   hold $    825.53   trades 194
-LINKUSDT  bot $    719.43   hold $    930.64   trades 202
-AVAXUSDT  bot $    505.53   hold $    846.73   trades 224
-DOTUSDT   bot $    582.19   hold $    542.83   trades 204
-TRXUSDT   bot $    914.35   hold $    815.48   trades 170
-
-average   bot $    709.40   hold $    764.16
-best brain on last 6 months (TRXUSDT): $1,000 -> $914.35
-months: 2026-06 -4.4%  2026-07 +0.8%  2026-08 +17.6%  2026-09 +14.3%  2026-10 -15.8%  2026-11 -22.3%  2026-12 -14.9%  ->  3/7 profitable (needs more than half)
-average trades per coin 194.0 (needs >= 6: an idle brain is not a skilled one)
+average   bot $    760.33   hold $    764.16
+best brain on last 6 months (LINKUSDT): $1,000 -> $951.45
+months: 2026-06 -5.2%  2026-07 +3.4%  2026-08 +18.8%  2026-09 +21.9%  2026-10 -17.1%  2026-11 -20.9%  2026-12 -17.7%  ->  3/7 profitable (needs more than half)
+average trades per coin 5.0 (needs >= 6: an idle brain is not a skilled one)
 profitable on 0/12 coins, needs average > $1,002.00 (rent $2)  ->  FAILED (this brain dies)
-style 4h futures long/short, fee 0.050%  ->  about -5.56% a month
-days: average -0.153%/day, best +11.66%, worst -10.31%, 41 of 184 days above +1.0%, 51 below -1.0%
+style 4h spot long-only, fee 0.100%  ->  about -4.46% a month
+days: average -0.109%/day, best +7.46%, worst -14.85%, 48 of 184 days above +1.0%, 54 below -1.0%
+BTCUSDT   bot $    737.06   hold $    754.36   trades 170
+ETHUSDT   bot $    722.97   hold $    850.50   trades 230
+BNBUSDT   bot $    606.02   hold $    739.93   trades 169
+SOLUSDT   bot $    617.96   hold $    906.78   trades 272
+XRPUSDT   bot $    572.97   hold $    687.03   trades 269
+ADAUSDT   bot $    897.49   hold $    791.18   trades 353
+DOGEUSDT  bot $    463.91   hold $    571.70   trades 232
+LTCUSDT   bot $    717.13   hold $    833.14   trades 271
+LINKUSDT  bot $    871.38   hold $    932.07   trades 300
+AVAXUSDT  bot $    710.68   hold $    851.91   trades 359
+DOTUSDT   bot $    754.29   hold $    549.12   trades 331
+TRXUSDT   bot $    776.35   hold $    823.22   trades 86
+
+average   bot $    704.02   hold $    774.25
+best brain on last 6 months (ADAUSDT): $1,000 -> $897.49
+months: 2026-06 -8.4%  2026-07 +4.9%  2026-08 +18.7%  2026-09 +12.5%  2026-10 -16.6%  2026-11 -17.1%  2026-12 -20.1%  ->  3/7 profitable (needs more than half)
+average trades per coin 253.5 (needs >= 6: an idle brain is not a skilled one)
+profitable on 0/12 coins, needs average > $1,002.00 (rent $2)  ->  FAILED (this brain dies)
+style 2h futures long/short, fee 0.050%  ->  about -5.68% a month
+days: average -0.148%/day, best +8.25%, worst -16.93%, 42 of 184 days above +1.0%, 50 below -1.0%
+BTCUSDT   bot $    763.84   hold $    754.36   trades 2
+ETHUSDT   bot $    849.44   hold $    850.50   trades 0
+BNBUSDT   bot $    742.07   hold $    739.93   trades 0
+SOLUSDT   bot $    904.82   hold $    906.78   trades 0
+XRPUSDT   bot $    684.09   hold $    687.03   trades 0
+ADAUSDT   bot $    787.16   hold $    791.18   trades 2
+DOGEUSDT  bot $    568.78   hold $    571.70   trades 0
+LTCUSDT   bot $    834.63   hold $    833.14   trades 2
+LINKUSDT  bot $    926.00   hold $    932.07   trades 0
+AVAXUSDT  bot $    861.27   hold $    851.91   trades 4
+DOTUSDT   bot $    549.49   hold $    549.12   trades 2
+TRXUSDT   bot $    825.06   hold $    823.22   trades 0
+
+average   bot $    774.72   hold $    774.25
+best brain on last 6 months (LINKUSDT): $1,000 -> $926.00
+months: 2026-06 -6.5%  2026-07 +5.1%  2026-08 +21.2%  2026-09 +20.6%  2026-10 -16.4%  2026-11 -22.5%  2026-12 -16.1%  ->  3/7 profitable (needs more than half)
+average trades per coin 1.0 (needs >= 6: an idle brain is not a skilled one)
+profitable on 0/12 coins, needs average > $1,002.00 (rent $2)  ->  FAILED (this brain dies)
+style 2h spot long-only, fee 0.100%  ->  about -4.17% a month
+days: average -0.091%/day, best +8.25%, worst -17.07%, 50 of 184 days above +1.0%, 52 below -1.0%
