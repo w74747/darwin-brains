@@ -309,3 +309,57 @@ def test_min_return_hurdle(evo, monkeypatch):
     sets = evo.prep_train(["AAAUSDT"])
     monkeypatch.setattr(evo, "MIN_RETURN", 0.15)
     assert np.isclose(evo.rent_per_day(sets), np.log1p(0.15) / 365)
+
+
+# ---- tournament
+def test_tour_account_long_short_and_fees():
+    import evo as m
+    acc = dict(v=100.0, pos=0.0, px=0.0, trades=0)
+    m.tour_step(acc, 1.0, 10.0, 0.001)                      # buy: pay one fee
+    assert np.isclose(acc["v"], 100 * 0.999)
+    m.tour_step(acc, -1.0, 11.0, 0.001)                     # +10% while long, then flip to short: two fees
+    assert np.isclose(acc["v"], 100 * 0.999 * 1.1 * 0.999 ** 2)
+    v = acc["v"]
+    m.tour_step(acc, -1.0, 9.9, 0.001)                      # -10% while short = +10%, no fee
+    assert np.isclose(acc["v"], v * 1.1) and acc["trades"] == 2
+
+
+def test_tour_groups_split_by_settings(tmp_path, monkeypatch):
+    import json, evo as m
+    monkeypatch.setattr(m, "CODE", str(tmp_path))
+    (tmp_path / "brains").mkdir()
+    for name, meta in (("candidate_1", {"interval": "15m", "exam": {"avg": 1030}}),          # old json: defaults
+                       ("candidate_2", {"interval": "15m", "fee": 0.001, "short": False, "features": "v1"}),
+                       ("candidate_4h_1", {"interval": "4h", "fee": 0.001}),
+                       ("candidate_short_1", {"interval": "15m", "fee": 0.0005, "short": True}),
+                       ("candidate_bad_1", {"interval": "15m", "exam": {"passed": False}})):
+        np.save(tmp_path / "brains" / f"{name}.npy", np.zeros(3))
+        (tmp_path / "brains" / f"{name}.json").write_text(json.dumps(meta))
+    groups = m.tour_groups(m.tour_brains())
+    assert sorted(len(v[1]) for v in groups.values()) == [1, 1, 2] and len(groups) == 3
+    assert not any("candidate_bad_1" in v[1] for v in groups.values())
+
+
+def test_tour_tick_trades_and_kills_on_drawdown(evo, monkeypatch):
+    monkeypatch.setattr(evo, "COINS", ["AAAUSDT"])
+    df = evo.load("AAAUSDT", evo.TRAIN_START, evo.TRAIN_END).iloc[:400].reset_index(drop=True)
+    always_long = np.zeros(evo.genome_size(), np.float32)
+    always_long[-1] = 1.0                                   # output bias > 0 = hold the coin
+    st = dict(brains={"b": dict(coins={}, peak=1000.0, equity=1000.0, alive=True)}, hold={})
+    evo.tour_tick(st, {"b": always_long[None]}, {"AAAUSDT": df.iloc[:300]}, {})
+    assert st["brains"]["b"]["coins"]["AAAUSDT"]["pos"] == 1
+    crash = df.iloc[:301].copy(); crash.loc[300, "c"] = df.c.iloc[299] * 0.5   # the coin halves
+    evo.tour_tick(st, {"b": always_long[None]}, {"AAAUSDT": crash}, {})
+    b = st["brains"]["b"]
+    assert not b["alive"] and "drawdown" in b["died"] and b["equity"] < 600
+
+
+def test_tour_weekly_kill_last_place():
+    import evo as m
+    rows = [dict(name="a", alive=True, equity=1050), dict(name="b", alive=True, equity=990),
+            dict(name="c", alive=False, equity=500)]
+    dead = {}
+    assert m.tour_weekly_kill(rows, dead, now=m.TOUR_WEEK * 0.5, start=0) is None     # not a week yet
+    assert m.tour_weekly_kill(rows, dead, now=m.TOUR_WEEK * 1.1, start=0) == "b"
+    assert m.tour_weekly_kill(rows, dead, now=m.TOUR_WEEK * 1.5, start=0) is None     # once per week
+    assert "مات" not in m.tour_text([dict(rows[0], group="g", trades=3, died=None)], 990.0)

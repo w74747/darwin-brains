@@ -779,6 +779,202 @@ def cmd_paper(a):
         time.sleep(max(5, (step - time.time() * 1000 % step) / 1000 + 5))
 
 
+# ---------------------------------------------------------------- tournament (Railway, paper only)
+# Every passing brain trades all 12 coins with its own fake $1,000 ($1,000/12 per coin), side by side.
+# A brain that falls 35% below its best dies at once; every week the last one dies, until one champion is left.
+# Brains born with other settings (candle size, short, inputs, fee) trade in their own worker process.
+TOUR = os.path.join(REPORTS, "tournament")
+TOUR_DD = float(os.environ.get("TOUR_DD", "0.35"))
+TOUR_WEEK = float(os.environ.get("TOUR_DAYS", "7")) * 86400
+_CFG_DEFAULT = dict(interval="15m", fee=0.001, short=False, short_dz=0.5, features="v1")
+
+
+def tour_brains():
+    """{name: config} of every brain that passed the exam (repo brains/candidate*.npy + its json)"""
+    import glob
+    out = {}
+    for f in sorted(glob.glob(f"{CODE}/brains/candidate*.npy")):
+        name = os.path.basename(f)[:-4]
+        try:
+            meta = json.load(open(f[:-4] + ".json"))
+        except Exception:
+            continue
+        if not meta.get("exam", {}).get("passed", True):
+            continue
+        out[name] = {k: meta.get(k, v) for k, v in _CFG_DEFAULT.items()}
+    return out
+
+
+def tour_groups(brains):
+    """brains with the same settings share one worker: {group id: (config, [names])}"""
+    groups = {}
+    for name, c in brains.items():
+        gid = f"{c['interval']}_{c['features']}_{'s' if c['short'] else 'l'}_{c['fee']:g}"
+        groups.setdefault(gid, (c, []))[1].append(name)
+    return groups
+
+
+def tour_step(acc, pos_new, price, fee):
+    """one candle for one coin account {v, pos, px}: mark to market, then pay the fee for any change"""
+    if acc["px"]:
+        acc["v"] *= 1 + acc["pos"] * (price / acc["px"] - 1)
+    acc["v"] *= (1 - fee) ** abs(pos_new - acc["pos"])
+    if pos_new != acc["pos"]:
+        acc["trades"] = acc.get("trades", 0) + 1
+    acc["pos"], acc["px"] = pos_new, price
+    return acc
+
+
+def tour_tick(st, G, dfs, dead):
+    """one closed candle for every brain of a worker: decide per coin, mark accounts, apply the 35% death"""
+    btc = dfs["BTCUSDT"][["t", "c"]] if "BTCUSDT" in dfs else None
+    for s, df in dfs.items():
+        X, _, _ = features(df, btc)
+        price = float(df.c.iloc[-1])
+        st["hold"].setdefault(s, price)                               # buy & hold benchmark from the start
+        st.setdefault("last", {})[s] = price
+        for n, b in st["brains"].items():
+            if not b["alive"] or n in dead:
+                b["alive"] = False
+                continue
+            if n not in G:                                                # brain file gone: it no longer trades
+                continue
+            acc = b["coins"].setdefault(s, dict(v=1000 / len(dfs), pos=0.0, px=0.0, trades=0))
+            want = float(think(G[n], X[-1:])[0, 0]) if not np.isnan(X[-1]).any() else 0.0
+            tour_step(acc, want, price, FEE)
+    for n, b in st["brains"].items():
+        if not b["coins"]:
+            continue
+        b["equity"] = sum(a["v"] for a in b["coins"].values())
+        b["trades"] = sum(a.get("trades", 0) for a in b["coins"].values())
+        b["peak"] = max(b["peak"], b["equity"])
+        if b["alive"] and b["equity"] < b["peak"] * (1 - TOUR_DD):
+            b["alive"], b["died"] = False, f"drawdown {1 - b['equity'] / b['peak']:.0%}"
+    return st
+
+
+def _tour_state(gid):
+    return os.path.join(TOUR, f"group_{gid}.json")
+
+
+def tour_worker(gid, names):
+    """runs with the group's settings in its env: trades the group's brains on every closed candle"""
+    os.makedirs(TOUR, exist_ok=True)
+    G = {n: np.load(f"{CODE}/brains/{n}.npy")[None] for n in names}
+    path = _tour_state(gid)
+    st = json.load(open(path)) if os.path.exists(path) else dict(brains={}, start=time.time(), hold={})
+    for n in names:
+        st["brains"].setdefault(n, dict(joined=time.time(), coins={}, peak=1000.0, equity=1000.0, alive=True))
+    print(f"tournament worker {gid}: {', '.join(names)} ({INTERVAL}, features {FEATURES}, short {SHORT}, fee {FEE})",
+          flush=True)
+    while True:
+        try:
+            dead = json.load(open(os.path.join(TOUR, "dead.json"))) if os.path.exists(os.path.join(TOUR, "dead.json")) else {}
+            now = int(time.time() * 1000)
+            dfs = {}
+            for s in COINS:
+                df = fetch_klines(s, now - (WARMUP + 150) * BAR_MS)
+                dfs[s] = df[df.ct < now].reset_index(drop=True)          # closed candles only
+            tour_tick(st, G, dfs, dead)
+            st["updated"] = time.time()
+            tmp = path + ".tmp"
+            json.dump(st, open(tmp, "w")); os.replace(tmp, path)
+        except Exception as e:
+            print(f"tournament {gid} error:", e, flush=True)
+        step = BAR_MS
+        time.sleep(max(5, (step - time.time() * 1000 % step) / 1000 + 5))
+
+
+def tour_board():
+    """all brains of all groups, best first, plus the equal-weight buy & hold of the 12 coins"""
+    import glob
+    rows, holds = [], []
+    for path in glob.glob(os.path.join(TOUR, "group_*.json")):
+        try:
+            st = json.load(open(path))
+        except Exception:
+            continue
+        gid = os.path.basename(path)[6:-5]
+        for n, b in st["brains"].items():
+            rows.append(dict(name=n, group=gid, **{k: b.get(k) for k in ("equity", "alive", "died", "trades", "joined")}))
+        if st.get("hold") and st.get("last"):
+            holds.append(1000 * np.mean([st["last"][s] / st["hold"][s] for s in st["hold"] if s in st["last"]]))
+    rows.sort(key=lambda r: (not r["alive"], -(r["equity"] or 0)))
+    return rows, (float(np.mean(holds)) if holds else None)
+
+
+def tour_text(rows, hold):
+    medal = ["🥇", "🥈", "🥉"]
+    lines = ["🏆 البطولة (تداول ورقي، كل عقل 1,000$ على 12 عملة)"]
+    for i, r in enumerate(rows):
+        eq = r["equity"] or 1000
+        tag = (medal[i] if i < 3 else "▫️") if r["alive"] else "💀"
+        lines.append(f"{tag} {r['name']} [{r['group']}]: {eq:,.2f}$ ({(eq / 1000 - 1) * 100:+.2f}%) · صفقات {r['trades'] or 0}"
+                     + (f" · مات: {r['died']}" if not r["alive"] and r.get("died") else ""))
+    if hold:
+        lines.append(f"📦 الاحتفاظ بالـ12 عملة: {hold:,.2f}$ ({(hold / 1000 - 1) * 100:+.2f}%)")
+    return "\n".join(lines)
+
+
+def tour_weekly_kill(rows, dead, now, start):
+    """every TOUR_DAYS the last living brain dies, until one is left. Returns the name killed or None"""
+    alive = [r for r in rows if r["alive"] and r["name"] not in dead]
+    week = int((now - start) // TOUR_WEEK)
+    if week < 1 or len(alive) < 2 or dead.get("_week", 0) >= week:
+        return None
+    worst = min(alive, key=lambda r: r["equity"] or 1000)
+    dead[worst["name"]] = f"آخر الترتيب في الأسبوع {week}"
+    dead["_week"] = week
+    return worst["name"]
+
+
+def cmd_tournament(a):
+    import subprocess as sp
+    from zoneinfo import ZoneInfo
+    os.makedirs(TOUR, exist_ok=True)
+    meta_f = os.path.join(TOUR, "tournament.json")
+    meta = json.load(open(meta_f)) if os.path.exists(meta_f) else dict(start=time.time())
+    json.dump(meta, open(meta_f, "w"))
+    procs, known = {}, None
+    while not tour_brains():
+        STATUS["text"] = "⏳ البطولة تنتظر أول عقل ناجح (brains/candidate*.npy)"
+        time.sleep(600)
+    tg("🏁 بدأت البطولة: كل عقل ناجح يتداول ورقياً على 12 عملة بـ 1,000$ وهمية. "
+       "اللي ينزل 35% عن أعلى قمة له يموت، وكل أسبوع يموت الأخير.")
+    while True:
+        brains = tour_brains()
+        if brains != known:                                    # new brains arrived: (re)start the workers
+            for p in procs.values():
+                p.terminate()
+            procs = {}
+            for gid, (c, names) in tour_groups(brains).items():
+                env = dict(os.environ, INTERVAL=c["interval"], FEATURES=c["features"], SHORT="1" if c["short"] else "0",
+                           SHORT_DZ=str(c["short_dz"]), FEE=str(c["fee"]))
+                procs[gid] = sp.Popen([sys.executable, "-u", os.path.abspath(__file__), "tournament-worker",
+                                       "--group", gid, "--brains", ",".join(names)], env=env)
+            if known is not None:
+                tg(f"🆕 دخل البطولة: {', '.join(sorted(set(brains) - set(known))) or '-'}")
+            known = brains
+        for gid, p in list(procs.items()):
+            if p.poll() is not None:                           # a worker crashed: start it again next loop
+                known = None
+        rows, hold = tour_board()
+        dead_f = os.path.join(TOUR, "dead.json")
+        dead = json.load(open(dead_f)) if os.path.exists(dead_f) else {}
+        killed = tour_weekly_kill(rows, dead, time.time(), meta["start"])
+        if killed:
+            json.dump(dead, open(dead_f, "w"))
+            tg(f"⚔️ نهاية الأسبوع: {killed} مات لأنه آخر الترتيب.\n\n" + tour_text(*tour_board()))
+        STATUS["text"] = tour_text(rows, hold)
+        local = datetime.now(ZoneInfo("Asia/Muscat"))
+        day = local.strftime("%Y-%m-%d")
+        if meta.get("last_report") != day and local.hour >= 20 and rows:
+            meta["last_report"] = day
+            json.dump(meta, open(meta_f, "w"))
+            tg("📊 تقرير اليوم\n" + tour_text(rows, hold))
+        time.sleep(60)
+
+
 # ---------------------------------------------------------------- auto (for Railway)
 def cmd_auto(a):
     """download -> evolve -> exam. Fail = the brain dies, try again with new blood.
@@ -981,7 +1177,7 @@ def pod_collect(a, t0, deadline, price, budget, spent):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("download", "evolve", "test", "paper", "auto", "pod"):
+    for name in ("download", "evolve", "test", "paper", "auto", "pod", "tournament", "tournament-worker"):
         p = sub.add_parser(name)
         p.add_argument("--coins", nargs="+", default=COINS)
     for name in ("evolve", "auto", "pod"):
@@ -999,8 +1195,12 @@ if __name__ == "__main__":
         pp = sub.choices[name]
         pp.add_argument("--symbol", default="BTCUSDT")
         pp.add_argument("--every", type=int, default=BAR_MIN, help="minutes between checks (default: candle size)")
+    sub.choices["tournament-worker"].add_argument("--group", required=True)
+    sub.choices["tournament-worker"].add_argument("--brains", required=True)
     a = ap.parse_args()
-    if a.cmd in ("paper", "auto"):
+    if a.cmd in ("paper", "auto", "tournament"):
         tg_start()
+    if a.cmd == "tournament-worker":
+        sys.exit(tour_worker(a.group, a.brains.split(",")))
     {"download": cmd_download, "evolve": cmd_evolve, "test": cmd_test, "paper": cmd_paper, "auto": cmd_auto,
-     "pod": cmd_pod}[a.cmd](a)
+     "pod": cmd_pod, "tournament": cmd_tournament}[a.cmd](a)
