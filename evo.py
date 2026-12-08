@@ -31,6 +31,9 @@ BRAINS = os.path.join(STATE, "brains")
 REPORTS = os.path.join(STATE, "reports")
 API = "https://data-api.binance.vision/api/v3/klines"   # public market-data mirror of api.binance.com
 BULK = "https://data.binance.vision/data/spot/monthly/klines"   # monthly zip archives (fast for small candles)
+FUND_BULK = "https://data.binance.vision/data/futures/um/monthly/fundingRate"   # futures funding, monthly zips
+FUND_API = "https://fapi.binance.com/fapi/v1/fundingRate"                       # latest funding (public)
+KCOLS = ["t", "o", "h", "l", "c", "v", "ct", "qv", "n", "tb"]   # + quote volume, trade count, taker-buy volume
 CODE = os.path.dirname(os.path.abspath(__file__))        # the repo: delivered brains + cost ledger live here
 
 # candle size: 5m for fast scalping (default). Feature windows are counted in candles, not hours.
@@ -38,7 +41,9 @@ INTERVAL = os.environ.get("INTERVAL", "5m")
 BAR_MIN = {"1m": 1, "3m": 3, "5m": 5, "15m": 15, "30m": 30, "1h": 60, "2h": 120, "4h": 240}[INTERVAL]
 BAR_MS = BAR_MIN * 60_000
 BARS_PER_DAY = 1440 // BAR_MIN
-BAR_VOL = 0.01 * math.sqrt(BAR_MIN / 60)                  # typical move of one candle (1% per hour)
+MARKET = os.environ.get("MARKET", "crypto")             # crypto (Binance) or forex (Dukascopy: FX pairs + gold)
+VOL_HOUR = 0.001 if MARKET == "forex" else 0.01         # typical hourly move: forex ~0.1%, crypto ~1%
+BAR_VOL = VOL_HOUR * math.sqrt(BAR_MIN / 60)              # typical move of one candle
 _MINUTES = {"1m": 1, "3m": 3, "5m": 5, "15m": 15, "30m": 30, "1h": 60, "2h": 120, "4h": 240}
 
 
@@ -47,25 +52,45 @@ def use_interval(iv):
     global INTERVAL, BAR_MIN, BAR_MS, BARS_PER_DAY, BAR_VOL
     INTERVAL, BAR_MIN = iv, _MINUTES[iv]
     BAR_MS, BARS_PER_DAY = BAR_MIN * 60_000, 1440 // BAR_MIN
-    BAR_VOL = 0.01 * math.sqrt(BAR_MIN / 60)
+    BAR_VOL = VOL_HOUR * math.sqrt(BAR_MIN / 60)
 
-COINS = ["BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT", "ADAUSDT",
-         "DOGEUSDT", "LTCUSDT", "LINKUSDT", "AVAXUSDT", "DOTUSDT", "TRXUSDT"]
+CRYPTO = ["BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT", "ADAUSDT",
+          "DOGEUSDT", "LTCUSDT", "LINKUSDT", "AVAXUSDT", "DOTUSDT", "TRXUSDT"]
+# forex: cost per side as a fraction of price = half the typical spread + a typical ECN commission (conservative)
+FX_FEE = {"EURUSD": 0.00006, "USDJPY": 0.00006, "GBPUSD": 0.00008, "EURJPY": 0.0001, "GBPJPY": 0.00012,
+          "XAUUSD": 0.00012}
+FX_POINT = {"EURUSD": 1e5, "GBPUSD": 1e5, "USDJPY": 1e3, "EURJPY": 1e3, "GBPJPY": 1e3, "XAUUSD": 1e3}
+FX_RANGE = {"EURUSD": (0.8, 1.6), "GBPUSD": (1.0, 1.8), "USDJPY": (80, 200), "EURJPY": (100, 220),
+            "GBPJPY": (120, 260), "XAUUSD": (1000, 6000)}   # sanity check of the price scale
+COINS = list(FX_FEE) if MARKET == "forex" else CRYPTO
+REF = "EURUSD" if MARKET == "forex" else "BTCUSDT"      # the "whole market" reference for v2/v3 inputs
 TRAIN_START = "2020-01-01"
-TEST_MONTHS = 6                                       # the last 6 months are the final exam
+TEST_MONTHS = int(os.environ.get("TEST_MONTHS", "6"))  # the last months are the final exam (train = 2020 -> before them)
 NOW = datetime.now(timezone.utc)
 TEST_END = (NOW + pd.Timedelta(days=1)).strftime("%Y-%m-%d")
 TEST_START = (NOW - pd.DateOffset(months=TEST_MONTHS)).strftime("%Y-%m-%d")
 TRAIN_END = TEST_START                                # evolution + held-out months: 2020 -> 6 months ago
 FEE = float(os.environ.get("FEE", "0.001"))          # per side: 0.001 = Binance spot 0.1%
 RENT = float(os.environ.get("RENT", "0"))             # $ of compute each brain must earn back on $1,000
-HIDDEN = (16, 8)
+HIDDEN = tuple(int(x) for x in os.environ.get("HIDDEN", "16,8").split(","))   # brain size: neurons per layer
+REG = float(os.environ.get("REG", "0"))                 # penalty on big weights: a simple brain beats one that memorises
+MONTH_RULE = os.environ.get("MONTH_RULE", "1") == "1"   # exam: profitable in more than half of the exam months
 # ---- profit levers (all off by default = the brains we already have)
 MIN_RETURN = float(os.environ.get("MIN_RETURN", "0"))  # yearly return a brain must make to live / pass (0.15 = 15%)
 SHORT = os.environ.get("SHORT") == "1"                  # 1 = may also bet on a fall (futures-style short, paper only)
 SHORT_DZ = float(os.environ.get("SHORT_DZ", "0.5"))     # |output| below this = cash (only with SHORT)
 FEATURES = os.environ.get("FEATURES", "v1")             # v2 = + long trend, BTC market trend (16 inputs)
-WARMUP = 420 if FEATURES == "v2" else 100               # candles needed before the first decision
+#                                                         v3 = v2 + buy/sell pressure, whales, liquidity,
+#                                                              market breadth, ETH, strength vs BTC, funding (24)
+#                                                         fx1 = v2 + forex drivers (forex only, 29 inputs):
+#                                                              day of week, sessions, USD/JPY strength, gold,
+#                                                              unusual activity, yesterday's high/low,
+#                                                              US 2y yield, 10y-2y curve, VIX (FRED, key needed)
+WARMUP = 480 if FEATURES == "fx1" else 420 if FEATURES in ("v2", "v3") else 100   # candles before the first decision
+if FEATURES == "fx1" and os.environ.get("MARKET") != "forex":
+    raise SystemExit("FEATURES=fx1 is for MARKET=forex")
+if os.environ.get("MARKET") == "forex" and FEATURES == "v3":
+    raise SystemExit("FEATURES=v3 uses buy/sell volume and funding, which forex does not have: use v2 with MARKET=forex")
 # MIXED=1: the trading style is in the genes, evolution finds where the profit is.
 # Two extra genes: candle size (one of MIX_INTERVALS) and market (spot long-only 0.1% fee, or futures
 # long/short FUT_FEE). Children inherit the style; it mutates now and then; losing styles die out.
@@ -78,7 +103,7 @@ RISK = float(os.environ.get("RISK", "1"))               # score = mean - RISK * 
 def config():
     """settings a brain was born with: it must trade with the same ones"""
     return dict(interval=INTERVAL, fee=FEE, short=SHORT, short_dz=SHORT_DZ, features=FEATURES,
-                min_return=MIN_RETURN, rent=RENT)
+                min_return=MIN_RETURN, rent=RENT, hidden=",".join(map(str, HIDDEN)), assets=MARKET)
 
 
 def styles():
@@ -96,7 +121,8 @@ def style_of(G):
 def style_config(i):
     iv, m = styles()[i]
     return dict(interval=iv, fee=FUT_FEE if m == "futures" else FEE, short=m == "futures", short_dz=SHORT_DZ,
-                features=FEATURES, min_return=MIN_RETURN, rent=RENT, market=m)
+                features=FEATURES, min_return=MIN_RETURN, rent=RENT, market=m, hidden=",".join(map(str, HIDDEN)),
+                assets=MARKET)
 
 
 
@@ -192,24 +218,31 @@ def fetch_klines(symbol, start_ms, end_ms=None, limit=1000):
             break
         time.sleep(0.15)
     df = pd.DataFrame(rows, columns=["t", "o", "h", "l", "c", "v", "ct", "qv", "n", "tb", "tq", "x"])
-    df = df[["t", "o", "h", "l", "c", "v", "ct"]].astype(float)
+    df = df[KCOLS].astype(float)
     df["t"] = df["t"].astype("int64")
     df["ct"] = df["ct"].astype("int64")
     return df
 
 
 def data_path(symbol):
+    if symbol in FX_FEE:
+        return f"{DATA}/FX_{symbol}_{INTERVAL}.csv"
     return f"{DATA}/{symbol}.csv" if INTERVAL == "1h" else f"{DATA}/{symbol}_{INTERVAL}.csv"
+
+
+def fee_of(symbol, default=None):
+    """trading cost per side: forex pairs have their own spread-based cost"""
+    return FX_FEE.get(symbol, FEE if default is None else default)
 
 
 def parse_bulk(raw):
     """one monthly zip from data.binance.vision -> DataFrame (t, o, h, l, c, v, ct) in ms"""
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
         txt = z.read(z.namelist()[0]).decode()
-    rows = [r.split(",")[:7] for r in txt.strip().splitlines()]
+    rows = [r.split(",")[:10] for r in txt.strip().splitlines()]
     if rows and not rows[0][0].isdigit():               # some archives have a header row
         rows = rows[1:]
-    df = pd.DataFrame(rows, columns=["t", "o", "h", "l", "c", "v", "ct"]).astype(float)
+    df = pd.DataFrame(rows, columns=KCOLS).astype(float)
     for k in ("t", "ct"):                               # archives from 2025 use microseconds
         df[k] = np.where(df[k] > 1e14, df[k] // 1000, df[k]).astype("int64")
     return df
@@ -242,7 +275,7 @@ def fetch_bulk(symbol, start_ms):
         m += 1
     with ThreadPoolExecutor(max_workers=8) as ex:
         parts = [p for p in ex.map(_fetch_month, months) if p is not None]   # map keeps month order
-    return pd.concat(parts) if parts else pd.DataFrame(columns=["t", "o", "h", "l", "c", "v", "ct"])
+    return pd.concat(parts) if parts else pd.DataFrame(columns=KCOLS)
 
 
 def cmd_download(a):
@@ -259,22 +292,178 @@ def cmd_download(a):
         path = data_path(s)
         print(f"downloading {s} {INTERVAL} ...", end=" ", flush=True)
         try:
-            if os.path.exists(path):                    # refresh: keep old candles, fetch only new ones
-                old = pd.read_csv(path)
+            old = pd.read_csv(path) if os.path.exists(path) else None
+            if old is not None and "tb" in old.columns:  # refresh: keep old candles, fetch only new ones
                 start = int(old.t.iloc[-1]) + BAR_MS
-            else:
+            else:                                       # new, or an old file without buy/sell volume
                 old, start = None, ms(TRAIN_START)
-            bulk = fetch_bulk(s, start) if (NOW.timestamp() * 1000 - start) > 40 * 86400_000 else None
-            if bulk is not None and len(bulk):
-                start = int(bulk.t.iloc[-1]) + BAR_MS
-            new = fetch_klines(s, start, ms(TEST_END))
+            if s in FX_FEE:                             # forex: Dukascopy
+                bulk, new = None, fetch_fx(s, start)
+            else:
+                bulk = fetch_bulk(s, start) if (NOW.timestamp() * 1000 - start) > 40 * 86400_000 else None
+                if bulk is not None and len(bulk):
+                    start = int(bulk.t.iloc[-1]) + BAR_MS
+                new = fetch_klines(s, start, ms(TEST_END))
             df = pd.concat([x for x in (old, bulk, new) if x is not None and len(x)])
             df = df.drop_duplicates("t").sort_values("t")
             df = df[df.ct < time.time() * 1000]
             df.to_csv(path, index=False)
-            print(f"{len(df)} candles")
+            print(f"{len(df)} candles" + (f", last close {df.c.iloc[-1]:g}" if s in FX_FEE and len(df) else ""))
         except Exception as e:
             print("failed:", e)
+    if FEATURES == "fx1" and not getattr(a, "_fred", False):
+        a._fred = True
+        download_fred()
+    if FEATURES == "v3" and MARKET != "forex" and not getattr(a, "_fund", False):
+        a._fund = True                                  # funding does not depend on the candle size
+        for s in a.coins:
+            print(f"downloading {s} futures funding ...", end=" ", flush=True)
+            try:
+                print(f"{len(download_funding(s))} funding times")
+            except Exception as e:
+                print("failed (the input will be 0):", e)
+
+
+# ---------------------------------------------------------------- forex data (Dukascopy, free, no key)
+DUKA = "https://datafeed.dukascopy.com/datafeed"
+
+
+def parse_duka(raw, base_ms, point):
+    """LZMA-compressed candles: big-endian rows of (seconds from base, open, close, low, high as int, volume float)"""
+    import lzma, struct
+    if not raw:
+        return pd.DataFrame(columns=["t", "o", "h", "l", "c", "v"])
+    data = lzma.decompress(raw)
+    rows = list(struct.iter_unpack(">5if", data[: len(data) // 24 * 24]))
+    a = np.array([r[:5] for r in rows], dtype=np.float64)
+    v = np.array([r[5] for r in rows], dtype=np.float64)
+    return pd.DataFrame(dict(t=(base_ms + a[:, 0] * 1000).astype("int64"), o=a[:, 1] / point, h=a[:, 4] / point,
+                             l=a[:, 3] / point, c=a[:, 2] / point, v=v))
+
+
+def _duka_get(url):
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as r:
+                return r.read()
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return b""
+        except Exception:
+            pass
+        time.sleep(1 + 2 * attempt)
+    raise RuntimeError(f"download failed: {url}")
+
+
+def fetch_fx(symbol, start_ms):
+    """candles of one forex pair from start_ms to now at INTERVAL (hour files for >= 1h, minute files below)"""
+    from concurrent.futures import ThreadPoolExecutor
+    point, jobs = FX_POINT[symbol], []
+    start = pd.Timestamp(start_ms, unit="ms")
+    end = pd.Timestamp.now(tz="UTC").tz_localize(None)
+    if BAR_MIN >= 60:
+        m = start.to_period("M")
+        while m <= end.to_period("M"):
+            base = int(pd.Timestamp(m.start_time).timestamp() * 1000)
+            jobs.append((f"{DUKA}/{symbol}/{m.year}/{m.month - 1:02d}/BID_candles_hour_1.bi5", base))
+            m += 1
+    else:
+        d = start.normalize()
+        while d <= end:
+            if d.weekday() != 5:                           # Saturday: the market is closed
+                base = int(d.timestamp() * 1000)
+                jobs.append((f"{DUKA}/{symbol}/{d.year}/{d.month - 1:02d}/{d.day:02d}/BID_candles_min_1.bi5", base))
+            d += pd.Timedelta(days=1)
+    with ThreadPoolExecutor(max_workers=16) as ex:
+        parts = list(ex.map(lambda j: parse_duka(_duka_get(j[0]), j[1], point), jobs))
+    df = pd.concat([p for p in parts if len(p)]) if any(len(p) for p in parts) else pd.DataFrame(columns=["t", "o", "h", "l", "c", "v"])
+    return fx_scale(symbol, fx_resample(df))
+
+
+def fx_scale(symbol, df):
+    """make sure prices are in real units (guards against a wrong point size in the archive)"""
+    if df.empty or symbol not in FX_RANGE:
+        return df
+    lo, hi = FX_RANGE[symbol]
+    med = float(df.c.median())
+    for f in (1, 10, 100, 1000, 0.1, 0.01, 0.001):
+        if lo <= med * f <= hi:
+            if f != 1:
+                print(f"{symbol}: prices rescaled x{f:g} (median {med:g})", flush=True)
+                for k in ("o", "h", "l", "c"):
+                    df[k] = df[k] * f
+                df["qv"] = df.v * df.c
+            return df
+    raise SystemExit(f"{symbol}: prices look wrong (median {med:g}), not using them")
+
+
+def fx_resample(df):
+    """1-minute or 1-hour candles -> INTERVAL candles; flat zero-volume filler candles (closed market) dropped"""
+    df = df[df.v > 0]
+    if df.empty:
+        return pd.DataFrame(columns=KCOLS)
+    g = (df.t // BAR_MS) * BAR_MS
+    out = df.groupby(g).agg(o=("o", "first"), h=("h", "max"), l=("l", "min"), c=("c", "last"), v=("v", "sum"))
+    out = out.reset_index().rename(columns={"index": "t"})
+    out.columns = ["t", "o", "h", "l", "c", "v"]
+    out["ct"] = out.t + BAR_MS - 1
+    out["qv"], out["n"], out["tb"] = out.v * out.c, 1.0, out.v / 2   # forex has no buy/sell split: neutral
+    return out[KCOLS]
+
+
+def fund_path(symbol):
+    return f"{DATA}/{symbol}_funding.csv"
+
+
+def _parse_funding(raw):
+    """monthly fundingRate zip -> DataFrame (t ms, rate)"""
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+        txt = z.read(z.namelist()[0]).decode()
+    rows = [r.split(",") for r in txt.strip().splitlines()]
+    rows = [r for r in rows if r and r[0].isdigit()]    # skip the header
+    return pd.DataFrame(dict(t=[int(r[0]) for r in rows], rate=[float(r[-1]) for r in rows]))
+
+
+def download_funding(symbol):
+    """futures funding rate history: monthly zips + the latest from the futures API (if reachable)"""
+    from concurrent.futures import ThreadPoolExecutor
+    path = fund_path(symbol)
+    old = pd.read_csv(path) if os.path.exists(path) else pd.DataFrame(columns=["t", "rate"])
+    m = (pd.Timestamp(int(old.t.iloc[-1]), unit="ms") if len(old) else pd.Timestamp(TRAIN_START)).to_period("M")
+    last = (pd.Timestamp(NOW.replace(tzinfo=None)) - pd.DateOffset(months=1)).to_period("M")
+    urls = []
+    while m <= last:
+        urls.append(f"{FUND_BULK}/{symbol}/{symbol}-fundingRate-{m}.zip")
+        m += 1
+
+    def get(u):
+        try:
+            with urllib.request.urlopen(u, timeout=60) as r:
+                return _parse_funding(r.read())
+        except Exception:
+            return None
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        parts = [p for p in ex.map(get, urls) if p is not None]
+    parts = [old] + parts
+    try:
+        parts.append(fetch_funding_live(symbol, int(max(p.t.max() for p in parts if len(p)) if any(len(p) for p in parts)
+                                                    else ms(TRAIN_START))))
+    except Exception:
+        pass                                            # futures API blocked here: monthly files only
+    df = pd.concat([p for p in parts if len(p)]).drop_duplicates("t").sort_values("t")
+    df.to_csv(path, index=False)
+    return df
+
+
+def fetch_funding_live(symbol, start_ms=None):
+    url = f"{FUND_API}?symbol={symbol}&limit=1000" + (f"&startTime={start_ms}" if start_ms else "")
+    with urllib.request.urlopen(url, timeout=30) as r:
+        rows = json.loads(r.read())
+    return pd.DataFrame(dict(t=[int(x["fundingTime"]) for x in rows], rate=[float(x["fundingRate"]) for x in rows]))
+
+
+def load_funding(symbol):
+    return pd.read_csv(fund_path(symbol)) if os.path.exists(fund_path(symbol)) else None
 
 
 def load(symbol, start, end):
@@ -283,8 +472,9 @@ def load(symbol, start, end):
 
 
 # ---------------------------------------------------------------- features
-def features(df, btc=None):
-    """btc: BTCUSDT candles (t, c) for the market-trend inputs of FEATURES=v2"""
+def features(df, btc=None, fund=None):
+    """btc: market table (t, c = BTC close; v3 also eth, breadth). fund: funding history (t, rate), v3 only.
+    Every input at candle i only uses candles <= i (no look-ahead, tested)."""
     c, v = df.c, df.v.clip(lower=1e-9)
     lr = np.log(c).diff()
     f = pd.DataFrame(index=df.index)
@@ -301,13 +491,36 @@ def features(df, btc=None):
     f["volz"] = (lv - lv.rolling(72).mean()) / lv.rolling(72).std().replace(0, 1)
     hr = (df.t // 3600_000) % 24
     f["hs"], f["hc"] = np.sin(2 * np.pi * hr / 24), np.cos(2 * np.pi * hr / 24)
-    if FEATURES == "v2":
+    if FEATURES in ("v2", "v3", "fx1"):
         f["r288"] = np.log(c / c.shift(288)) / (BAR_VOL * np.sqrt(288))          # the big trend
         f["sma400"] = (c / c.rolling(400).mean() - 1) / (10 * BAR_VOL)
         b = (btc if btc is not None else df)[["t", "c"]]
         bc = pd.Series(df.t.map(dict(zip(b.t, b.c))).to_numpy(), index=df.index).ffill()
         f["btc24"] = np.log(bc / bc.shift(24)) / (BAR_VOL * np.sqrt(24))          # what the whole market does
         f["btc288"] = np.log(bc / bc.shift(288)) / (BAR_VOL * np.sqrt(288))
+    if FEATURES == "v3":
+        if "tb" not in df.columns:
+            raise SystemExit("FEATURES=v3 needs buy/sell volume: run  python evo.py download  again")
+        vv, tb = df.v.clip(lower=1e-12), df.tb
+        f["buy1"] = (tb / vv - 0.5) * 4                                           # buy vs sell pressure, now
+        f["buy12"] = (tb.rolling(12).sum() / vv.rolling(12).sum() - 0.5) * 8      # ... over 12 candles
+        ats = np.log((df.qv / df.n.clip(lower=1)).clip(lower=1e-9))               # average trade size in $
+        f["whale"] = (ats - ats.rolling(288).mean()) / ats.rolling(288).std().replace(0, 1)
+        lq = np.log(df.qv.clip(lower=1e-9))                                       # liquidity: $ traded
+        f["liq"] = (lq - lq.rolling(288).mean()) / lq.rolling(288).std().replace(0, 1)
+        b = btc if btc is not None else pd.DataFrame(dict(t=df.t, c=df.c, eth=df.c, breadth=0.0))
+        m = df[["t"]].merge(b, on="t", how="left").ffill()
+        f["eth24"] = np.log(m.eth / m.eth.shift(24)).to_numpy() / (BAR_VOL * np.sqrt(24))
+        f["breadth"] = m.breadth.to_numpy() * 2                                   # how many coins are rising
+        f["vsbtc"] = f["r24"] - f["btc24"]                                        # stronger or weaker than BTC
+        if fund is not None and len(fund):
+            fr = pd.merge_asof(df[["t"]], fund.sort_values("t")[["t", "rate"]].astype({"t": "int64"}),
+                               on="t", direction="backward").rate
+            f["fund"] = (fr.fillna(0) * 1e4).to_numpy()                           # 1 = 0.01% per 8 h (normal)
+        else:
+            f["fund"] = 0.0
+    if FEATURES == "fx1":
+        fx_inputs(f, df, btc)
     X = f.clip(-5, 5).to_numpy(np.float32)
     nxt = (c.shift(-1) / c - 1).to_numpy(np.float32)   # return of the NEXT bar
     ok = ~np.isnan(X).any(1) & ~np.isnan(nxt)
@@ -315,7 +528,7 @@ def features(df, btc=None):
     return X, nxt, ok
 
 
-N_FEAT = 16 if FEATURES == "v2" else 12
+N_FEAT = {"v2": 16, "v3": 24, "fx1": 29}.get(FEATURES, 12)
 
 
 # ---------------------------------------------------------------- brains
@@ -326,6 +539,26 @@ def shapes():
 
 def genome_size():
     return sum(i * o + o for i, o in shapes()) + (2 if MIXED else 0)    # MIXED: + candle-size gene + market gene
+
+
+def random_brains(rng, pop):
+    """new random brains; each layer scaled to its width so big brains do not start saturated"""
+    parts = []
+    for i, o in shapes():
+        sd = min(0.5, 1.5 / math.sqrt(i))
+        parts += [rng.normal(0, sd, (pop, i * o)), rng.normal(0, 0.5, (pop, o))]
+    if MIXED:
+        parts.append(np.zeros((pop, 2)))
+    return np.concatenate(parts, 1).astype(np.float32)
+
+
+def n_weights():
+    return sum(i * o + o for i, o in shapes())
+
+
+def complexity(G):
+    """mean squared weight of every brain (REG penalty)"""
+    return (G[:, :n_weights()].astype(np.float64) ** 2).mean(1)
 
 
 def unpack(G):
@@ -373,31 +606,130 @@ def prep_mixed(coins, final=False):
         for i, (siv, m) in enumerate(styles()):
             if siv == iv:
                 c = style_config(i)
-                out[i] = [dict(d, fee=c["fee"], short=c["short"], bpd=BARS_PER_DAY) for d in base]
+                out[i] = [dict(d, fee=fee_of(d["sym"], c["fee"]) if MARKET == "forex" else c["fee"],
+                               short=c["short"], bpd=BARS_PER_DAY) for d in base]
     use_interval(keep)
     return out
 
 
-def _btc(start, end):
-    """BTC candles for the market-trend inputs (FEATURES=v2 only)"""
-    if FEATURES == "v2" and os.path.exists(data_path("BTCUSDT")):
-        return load("BTCUSDT", start, end)[["t", "c"]]
-    return None
+FRED_SERIES = {"DGS2": "us2y", "DGS10": "us10y", "VIXCLS": "vix"}   # daily, from FRED (free key: FRED_API_KEY)
+
+
+def fred_path(sid):
+    return f"{DATA}/FRED_{sid}.csv"
+
+
+def download_fred():
+    """US 2y / 10y yields and VIX, daily since 2019. The key is read from the env and never printed."""
+    key = os.environ.get("FRED_API_KEY", "")
+    if not key:
+        raise SystemExit("FEATURES=fx1 needs FRED_API_KEY (free key, set it in RunPod secrets / Railway variables)")
+    os.makedirs(DATA, exist_ok=True)
+    for sid in FRED_SERIES:
+        url = (f"https://api.stlouisfed.org/fred/series/observations?series_id={sid}&api_key={key}"
+               f"&file_type=json&observation_start=2019-01-01")
+        try:
+            with urllib.request.urlopen(url, timeout=60) as r:
+                obs = json.loads(r.read())["observations"]
+        except urllib.error.HTTPError as e:
+            raise SystemExit(f"FRED {sid}: HTTP {e.code} (check FRED_API_KEY)") from None
+        except Exception as e:
+            raise SystemExit(f"FRED {sid}: download failed ({type(e).__name__})") from None
+        df = pd.DataFrame([(o["date"], o["value"]) for o in obs if o["value"] not in (".", "")], columns=["date", "v"])
+        df.to_csv(fred_path(sid), index=False)
+        print(f"FRED {sid}: {len(df)} days, last {df.date.iloc[-1]} = {df.v.iloc[-1]}", flush=True)
+
+
+def fred_on(t_ms):
+    """FRED values known at each candle time. A day's value is used from the NEXT day on (no look-ahead)."""
+    out = pd.DataFrame(dict(t=np.asarray(t_ms, dtype="int64")))
+    for sid, name in FRED_SERIES.items():
+        p = fred_path(sid)
+        if not os.path.exists(p):
+            raise SystemExit(f"missing {p}: run  python evo.py download  with FRED_API_KEY set")
+        d = pd.read_csv(p)
+        d["t"] = (pd.to_datetime(d.date) + pd.Timedelta(days=1)).values.astype("datetime64[ms]").astype("int64")  # known next day
+        out = pd.merge_asof(out.sort_values("t"), d[["t", "v"]].rename(columns={"v": name}).sort_values("t"),
+                            on="t", direction="backward")
+    return out
+
+
+def fx_market(dfs):
+    """forex market table: close of every instrument on one time axis + FRED values"""
+    closes = pd.concat({s: d.set_index("t").c for s, d in dfs.items()}, axis=1).sort_index().ffill()
+    m = closes.reset_index().rename(columns={"index": "t"})
+    m["c"] = m[REF] if REF in m else m.iloc[:, 1]
+    fr = fred_on(m.t)
+    return m.merge(fr, on="t", how="left")
+
+
+def fx_inputs(f, df, mkt):
+    """forex drivers beyond price (13 inputs). mkt: fx_market() table. Only data known at the candle."""
+    t = pd.to_datetime(df.t, unit="ms")
+    dow = t.dt.dayofweek
+    f["dows"], f["dowc"] = np.sin(2 * np.pi * dow / 7).to_numpy(), np.cos(2 * np.pi * dow / 7).to_numpy()
+    hr = t.dt.hour
+    f["asia"] = ((hr >= 0) & (hr < 7)).astype(float).to_numpy()                 # Tokyo session (UTC)
+    f["overlap"] = ((hr >= 13) & (hr < 16)).astype(float).to_numpy()           # London + New York together
+    m = df[["t"]].merge(mkt, on="t", how="left").ffill()
+    k = 24
+    def r(col):
+        return (np.log(m[col] / m[col].shift(k)) / (BAR_VOL * np.sqrt(k))).to_numpy() if col in m else 0.0
+    f["usd"] = (-np.nan_to_num(r("EURUSD")) - np.nan_to_num(r("GBPUSD")) + np.nan_to_num(r("USDJPY"))) / 3
+    f["jpy"] = -(np.nan_to_num(r("USDJPY")) + np.nan_to_num(r("EURJPY")) + np.nan_to_num(r("GBPJPY"))) / 3
+    f["gold"] = r("XAUUSD") if "XAUUSD" in m else 0.0
+    a = np.log(df.c).diff().abs()
+    f["unusual"] = (a.rolling(4).mean() / a.rolling(480).mean().replace(0, np.nan) - 1).to_numpy()
+    day = df.t // 86_400_000
+    hi, lo = df.h.groupby(day).max(), df.l.groupby(day).min()
+    ph, pl = day.map(hi.shift(1)), day.map(lo.shift(1))                       # yesterday's high / low
+    f["pdh"] = ((df.c - ph) / (df.c * 10 * BAR_VOL)).to_numpy()
+    f["pdl"] = ((df.c - pl) / (df.c * 10 * BAR_VOL)).to_numpy()
+    us2y, us10y, vix = (pd.to_numeric(m[c], errors="coerce") for c in ("us2y", "us10y", "vix"))
+    f["us2y"] = (us2y - us2y.shift(5 * 24 * 60 // BAR_MIN)).to_numpy() * 5    # yield change over ~5 days
+    f["curve"] = (us10y - us2y).to_numpy()                                    # 10y - 2y (recession signal)
+    f["vix"] = ((vix - 20) / 10).to_numpy()
+
+
+def market_table(dfs):
+    """the whole market on one time axis: t, c (BTC close), eth (ETH close), breadth (-1..1: how many of
+    the coins rose over the last 24 candles). dfs: {symbol: candles}"""
+    closes = pd.concat({s: d.set_index("t").c for s, d in dfs.items()}, axis=1).sort_index()
+    up = np.sign(np.log(closes / closes.shift(24)))
+    out = pd.DataFrame(index=closes.index)
+    out["c"] = closes[REF] if REF in closes else closes.iloc[:, 0]
+    second = "GBPUSD" if MARKET == "forex" else "ETHUSDT"
+    out["eth"] = closes[second] if second in closes else out["c"]
+    out["breadth"] = up.mean(axis=1)                    # NaN coins (not listed yet) are left out
+    return out.reset_index().rename(columns={"index": "t"})
+
+
+def _btc(start, end, coins=None):
+    """market inputs (FEATURES v2/v3): BTC close, and for v3 ETH + market breadth of all coins"""
+    if FEATURES not in ("v2", "v3", "fx1") or not os.path.exists(data_path(REF)):
+        return None
+    if FEATURES == "fx1":
+        return fx_market({s: load(s, start, end) for s in (coins or COINS) if os.path.exists(data_path(s))})
+    if FEATURES == "v2":
+        return load(REF, start, end)[["t", "c"]]
+    return market_table({s: load(s, start, end) for s in (coins or COINS) if os.path.exists(data_path(s))})
 
 
 def prep_train(coins, final=False):
     sets = []
     end = TEST_END if final else TRAIN_END
-    btc = _btc(TRAIN_START, end)
+    btc = _btc(TRAIN_START, end, coins)
     for s in coins:
         if not os.path.exists(data_path(s)):
             continue
         df = load(s, TRAIN_START, end)
-        X, nxt, ok = features(df, btc)
+        X, nxt, ok = features(df, btc, load_funding(s) if FEATURES == "v3" else None)
         month = pd.to_datetime(df.t, unit="ms").dt.to_period("M").astype(str)
         mid = pd.factorize(month)[0]
         held = (mid % 4 == 3)                            # every 4th month is held out (interleaved)
         sets.append(dict(sym=s, X=X, nxt=np.nan_to_num(nxt), tr=ok & ~held, va=ok & held))
+        if MARKET == "forex":
+            sets[-1]["fee"] = fee_of(s)                     # each pair has its own spread
     if not sets:
         sys.exit("no data. run:  python evo.py download")
     return sets
@@ -602,7 +934,7 @@ def evolve_run(sets, run, gens, pop, patience, rng, log, ckpt=None):
         G[:len(seeds)] = seeds[:pop]                    # the parents themselves compete too
         G = G.astype(np.float32)
     else:
-        G = rng.normal(0, 0.5, (pop, n)).astype(np.float32)
+        G = random_brains(rng, pop)
     if MIXED and (seeds is None or seeds.shape[1] != n):  # every style gets an equal start
         G[:, -2] = rng.uniform(-1.5, 1.5, pop)
         G[:, -1] = rng.uniform(-1, 1, pop)
@@ -626,6 +958,8 @@ def _evolve_loop(sets, run, gens, pop, patience, rng, log, ckpt, n, rent, G, sig
     t_gen = time.time()
     for gen in range(start, gens + 1):
         fit, per, dd = score(G, sets, "tr")
+        if REG:
+            fit = fit - REG * complexity(G)
         active = LAST_ACTIVITY >= MIN_TRADES_DAY
         alive = (per.mean(1) > rent) & (dd < MAX_DD) & active   # survival: beat fees, pay the rent AND actually trade
         order = np.argsort(-fit)
@@ -638,6 +972,8 @@ def _evolve_loop(sets, run, gens, pop, patience, rng, log, ckpt, n, rent, G, sig
         # held-out check on the best survivors (or best brains if all died)
         top = G[alive][:5] if n_alive else G[:5]
         vfit, _, _ = score(top, sets, "va")
+        if REG:
+            vfit = vfit - REG * complexity(top)
         j = int(np.argmax(vfit))
         if vfit[j] > best["val"]:
             best = dict(val=float(vfit[j]), g=top[j].copy(), gen=gen)
@@ -748,17 +1084,20 @@ def cmd_test(a, brain=None, quiet=False):
 
 def _exam(a, g, quiet, cfg):
     os.makedirs(REPORTS, exist_ok=True)
-    lines, finals, holds, per_coin = [], [], [], {}
-    btc = _btc(TEST_START, TEST_END)
+    lines, finals, holds, per_coin, months = [], [], [], {}, {}
+    btc = _btc(TEST_START, TEST_END, a.coins)
     for s in a.coins:
         if not os.path.exists(data_path(s)):
             continue
         df = load(s, TEST_START, TEST_END)
-        X, nxt, ok = features(df, btc)
+        X, nxt, ok = features(df, btc, load_funding(s) if FEATURES == "v3" else None)
         ok &= df.t.to_numpy() >= ms(TEST_START)
         pos = think(g, X, cfg["short"])
-        p = pnl_bars(pos, np.nan_to_num(nxt), cfg["fee"])[0][ok]
+        p = pnl_bars(pos, np.nan_to_num(nxt), fee_of(s, cfg["fee"]) if MARKET == "forex" else cfg["fee"])[0][ok]
         eq = 1000 * np.exp(p.sum())
+        mo = pd.to_datetime(df.t.to_numpy()[ok], unit="ms").to_period("M").astype(str)
+        for k, v in pd.Series(p).groupby(mo).sum().items():     # this coin's result in every exam month
+            months.setdefault(k, []).append(v)
         c = df.c.to_numpy()[ok]
         hold = 1000 * c[-1] / c[0]
         trades = int(np.abs(np.diff(pos[0][ok])).sum())
@@ -771,14 +1110,22 @@ def _exam(a, g, quiet, cfg):
     avg_trades = np.mean([v[2] for v in per_coin.values()])
     min_exam = float(os.environ.get("MIN_EXAM_TRADES", "6"))
     need = max(1000 + RENT, 1000 * (1 + MIN_RETURN) ** (TEST_MONTHS / 12))   # MIN_RETURN: the yearly hurdle
+    mret = {k: float(np.mean(np.expm1(v))) for k, v in sorted(months.items())}   # average result per month
+    good = sum(v > 0 for v in mret.values())
     passed = np.mean(finals) > need and wins > len(finals) / 2 and avg_trades >= min_exam
+    if MONTH_RULE:                                      # one lucky month is not enough: most months must win
+        passed = passed and good > len(mret) / 2
+    lines.append("months: " + "  ".join(f"{k} {v:+.1%}" for k, v in mret.items())
+                 + f"  ->  {good}/{len(mret)} profitable" + (" (needs more than half)" if MONTH_RULE else ""))
     lines.append(f"average trades per coin {avg_trades:.1f} (needs >= {min_exam:g}: an idle brain is not a skilled one)")
     lines.append(f"profitable on {wins}/{len(finals)} coins, needs average > ${need:,.2f} (rent ${RENT:g}"
                  f"{f', yearly hurdle {MIN_RETURN:.0%}' if MIN_RETURN else ''})"
                  f"  ->  {'PASSED' if passed else 'FAILED (this brain dies)'}")
     monthly = (np.mean(finals) / 1000) ** (1 / TEST_MONTHS) - 1
-    lines.append(f"style {cfg['interval']} {'futures long/short' if cfg['short'] else 'spot long-only'}, "
-                 f"fee {cfg['fee']:.3%}  ->  about {monthly:+.2%} a month")
+    cost = "spread per pair" if MARKET == "forex" else f"fee {cfg['fee']:.3%}"
+    side = ("long/short" if cfg["short"] else "long-only") if MARKET == "forex" else \
+        ("futures long/short" if cfg["short"] else "spot long-only")
+    lines.append(f"style {cfg['interval']} {side}, {cost}  ->  about {monthly:+.2%} a month")
     out = "\n".join(lines)
     print(out)
     if not quiet:
@@ -788,6 +1135,7 @@ def _exam(a, g, quiet, cfg):
     open(f"{REPORTS}/test_last_{TEST_MONTHS}m.txt", "w").write(out + "\n")
     a._exam = dict(avg=float(np.mean(finals)), hold=float(np.mean(holds)), wins=int(wins), coins=len(finals),
                    avg_trades=float(avg_trades), passed=bool(passed), monthly=float(monthly), style=cfg,
+                   months=mret,
                    per_coin=per_coin)                   # coin: [bot $, hold $, trades]
     return passed
 
@@ -885,7 +1233,7 @@ def cmd_paper(a):
 TOUR = os.path.join(REPORTS, "tournament")
 TOUR_DD = float(os.environ.get("TOUR_DD", "0.35"))
 TOUR_WEEK = float(os.environ.get("TOUR_DAYS", "7")) * 86400
-_CFG_DEFAULT = dict(interval="15m", fee=0.001, short=False, short_dz=0.5, features="v1")
+_CFG_DEFAULT = dict(interval="15m", fee=0.001, short=False, short_dz=0.5, features="v1", hidden="16,8")
 
 
 def tour_brains():
@@ -900,6 +1248,8 @@ def tour_brains():
             continue
         if not meta.get("exam", {}).get("passed", True):
             continue
+        if meta.get("assets", "crypto") != "crypto":      # forex brains need a live forex feed (not yet)
+            continue
         out[name] = {k: meta.get(k, v) for k, v in _CFG_DEFAULT.items()}
     return out
 
@@ -909,6 +1259,8 @@ def tour_groups(brains):
     groups = {}
     for name, c in brains.items():
         gid = f"{c['interval']}_{c['features']}_{'s' if c['short'] else 'l'}_{c['fee']:g}"
+        if c["hidden"] != "16,8":
+            gid += "_h" + c["hidden"].replace(",", "x")
         groups.setdefault(gid, (c, []))[1].append(name)
     return groups
 
@@ -924,11 +1276,14 @@ def tour_step(acc, pos_new, price, fee):
     return acc
 
 
-def tour_tick(st, G, dfs, dead):
+def tour_tick(st, G, dfs, dead, funds=None):
     """one closed candle for every brain of a worker: decide per coin, mark accounts, apply the 35% death"""
-    btc = dfs["BTCUSDT"][["t", "c"]] if "BTCUSDT" in dfs else None
+    if FEATURES == "v3":
+        btc = market_table(dfs)
+    else:
+        btc = dfs[REF][["t", "c"]] if REF in dfs else None
     for s, df in dfs.items():
-        X, _, _ = features(df, btc)
+        X, _, _ = features(df, btc, (funds or {}).get(s))
         price = float(df.c.iloc[-1])
         st["hold"].setdefault(s, price)                               # buy & hold benchmark from the start
         st.setdefault("last", {})[s] = price
@@ -974,7 +1329,14 @@ def tour_worker(gid, names):
             for s in COINS:
                 df = fetch_klines(s, now - (WARMUP + 150) * BAR_MS)
                 dfs[s] = df[df.ct < now].reset_index(drop=True)          # closed candles only
-            tour_tick(st, G, dfs, dead)
+            funds = {}
+            if FEATURES == "v3":                                          # latest funding, same as in training
+                for s in COINS:
+                    try:
+                        funds[s] = fetch_funding_live(s, now - 3 * 86400_000)
+                    except Exception:
+                        funds[s] = load_funding(s)
+            tour_tick(st, G, dfs, dead, funds)
             st["updated"] = time.time()
             tmp = path + ".tmp"
             json.dump(st, open(tmp, "w")); os.replace(tmp, path)
@@ -1048,7 +1410,7 @@ def cmd_tournament(a):
             procs = {}
             for gid, (c, names) in tour_groups(brains).items():
                 env = dict(os.environ, INTERVAL=c["interval"], FEATURES=c["features"], SHORT="1" if c["short"] else "0",
-                           SHORT_DZ=str(c["short_dz"]), FEE=str(c["fee"]))
+                           SHORT_DZ=str(c["short_dz"]), FEE=str(c["fee"]), HIDDEN=c["hidden"])
                 procs[gid] = sp.Popen([sys.executable, "-u", os.path.abspath(__file__), "tournament-worker",
                                        "--group", gid, "--brains", ",".join(names)], env=env)
             if known is not None:
