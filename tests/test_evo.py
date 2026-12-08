@@ -710,3 +710,31 @@ def test_forex_download_gives_up_after_its_deadline(monkeypatch):
         raise AssertionError("no request may be made after the deadline")
     monkeypatch.setattr(evo.urllib.request, "urlopen", boom)
     assert evo._duka_get("http://x", deadline=time.time() - 1) is None
+
+
+def test_good_days_reward_and_torch_match(evo, monkeypatch):
+    sets = evo.prep_train(["AAAUSDT", "BBBUSDT"])
+    G = np.random.default_rng(11).normal(0, 0.5, (10, evo.genome_size())).astype(np.float32)
+    f0, per0, _ = evo.score(G, sets, "tr")
+    monkeypatch.setattr(evo, "GOOD_DAY", 0.002)
+    f1, per1, _ = evo.score(G, sets, "tr")
+    assert np.allclose(per0, per1) and np.all(f1 >= f0 - 1e-12)     # only a bonus, the returns are unchanged
+    p = np.array([[0.01] * 4 + [-0.01] * 4, [0.0] * 8])             # day 1 +4%, day 2 -4%; flat brain
+    assert list(evo.good_days(p, 4)) == [0.5, 0.0]
+    torch = pytest.importorskip("torch")
+    evo._TORCH = (torch, "cpu")
+    try:
+        f_t, _, _ = evo.score(G, sets, "tr")
+    finally:
+        evo._TORCH = False
+    assert np.allclose(f1, f_t, atol=1e-5)
+
+
+def test_exam_reports_days(evo):
+    import argparse
+    a = argparse.Namespace(coins=["AAAUSDT", "BBBUSDT"], runs=1, pop=8, gens=3, patience=5, seed=1,
+                           max_dd=0.35, final=False)
+    evo.cmd_evolve(a)
+    evo.cmd_test(a, quiet=True)
+    d = a._exam["daily"]
+    assert d["days"] > 0 and d["good"] + d["bad"] <= d["days"] and d["worst"] <= d["avg"] <= d["best"]
