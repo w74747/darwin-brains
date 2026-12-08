@@ -347,10 +347,12 @@ def parse_duka(raw, base_ms, point):
                              l=a[:, 3] / point, c=a[:, 2] / point, v=v))
 
 
-def _duka_get(url):
+def _duka_get(url, deadline=None):
     for attempt in range(4):
+        if deadline and time.time() > deadline:          # the whole download ran out of time: give up fast
+            return None
         try:
-            with urllib.request.urlopen(url, timeout=60) as r:
+            with urllib.request.urlopen(url, timeout=30) as r:
                 return r.read()
         except urllib.error.HTTPError as e:
             if e.code == 404:
@@ -380,16 +382,26 @@ def fetch_fx(symbol, start_ms):
                 base = int(d.timestamp() * 1000)
                 jobs.append((f"{DUKA}/{symbol}/{d.year}/{d.month - 1:02d}/{d.day:02d}/BID_candles_min_1.bi5", base))
             d += pd.Timedelta(days=1)
+    t0 = time.time()
+    deadline = t0 + float(os.environ.get("FX_DL_MAX_MIN", "45")) * 60   # a stuck feed must not burn the GPU hours
+    done, lock = [0, 0], threading.Lock()
+    print(f"{symbol}: fetching {len(jobs)} Dukascopy files", flush=True)
     def one(j):
-        raw = _duka_get(j[0])
-        if raw is None:
-            return None
-        try:
-            return parse_duka(raw, j[1], point)
-        except Exception:
-            return None
+        raw = _duka_get(j[0], deadline)
+        out = None
+        if raw is not None:
+            try:
+                out = parse_duka(raw, j[1], point)
+            except Exception:
+                out = None
+        with lock:
+            done[0] += 1; done[1] += out is None
+            if done[0] % 500 == 0:
+                print(f"{symbol}: {done[0]}/{len(jobs)} files, {done[1]} bad, {time.time() - t0:.0f}s", flush=True)
+        return out
     with ThreadPoolExecutor(max_workers=8) as ex:
         got = list(ex.map(one, jobs))
+    print(f"{symbol}: {len(jobs)} files in {time.time() - t0:.0f}s", flush=True)
     bad = sum(p is None for p in got)
     if bad:
         print(f"{symbol}: {bad} of {len(jobs)} files could not be read", flush=True)
@@ -1530,6 +1542,7 @@ def cmd_pod(a):
                                     f"شرط ربح {MIN_RETURN:.0%} سنوياً" if MIN_RETURN else "") if x)
     tg(f"🚀 بدأ التطوّر على كرت الشاشة" + ("" if MIXED else f" · شموع {INTERVAL}") + (f" · {lever}" if lever else "")
        + f" · الصرف هذا الشهر {spent:.2f}$ من {budget:.2f}$")
+    progress("pod started, downloading data")
     cmd_download(a)
     progress("data downloaded")
     if os.environ.get("COLLECT") == "1":

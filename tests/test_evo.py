@@ -702,3 +702,11 @@ def test_progress_masks_secrets_and_stays_off_outside_pods(tmp_path, monkeypatch
     evo.progress("attempt 1 done", log=str(log))
     out = next((tmp_path / "ledger").glob("progress*.txt")).read_text()
     assert "attempt 1 done" in out and "SECRETVALUE" not in out and calls
+
+
+def test_forex_download_gives_up_after_its_deadline(monkeypatch):
+    import evo, time
+    def boom(*a, **k):
+        raise AssertionError("no request may be made after the deadline")
+    monkeypatch.setattr(evo.urllib.request, "urlopen", boom)
+    assert evo._duka_get("http://x", deadline=time.time() - 1) is None
