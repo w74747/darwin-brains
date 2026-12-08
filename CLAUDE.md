@@ -67,6 +67,18 @@ Commands: `download | evolve [--final] | test | paper | auto | pod`.
   each candle closes. Only `paper`/`auto` poll Telegram (two pollers on one bot conflict).
 - `auto` (old all-in-one mode): download -> evolve -> test; fail = brain dies, new seed; 5 failures ->
   sleep 24h. Pass -> `evolve --final` on all data -> `paper` forever (BTCUSDT, every 5 min).
+- Profit levers (env, all off by default): MIN_RETURN (yearly hurdle for survival AND exam), INTERVAL
+  2h/4h, SHORT=1 (+SHORT_DZ dead zone; long/cash/short, futures-style, paper only, funding not modelled;
+  use FEE=0.0005), FEATURES=v2 (16 inputs: + 288-candle trend, sma400, BTC 24/288 trend). config() is
+  saved in every brain json; a brain must trade with the settings it was born with.
+- Experiments: EXP=<tag> -> ledger/spend_<tag>.csv, ledger/exams_<tag>.csv (EVERY exam, passed or not),
+  brains/candidate_<tag>_<n>. month_spend sums all ledger/spend*.csv. Pods can run side by side.
+- `tournament` (Railway, replaces `paper`): every passing brain (brains/candidate*.npy, json
+  exam.passed) paper-trades all 12 coins with $1,000 ($1,000/12 per coin). Brains with the same settings
+  share a `tournament-worker` subprocess started with their env. Death: 35% below its peak (TOUR_DD), and
+  every TOUR_DAYS (7) the last living brain dies until one champion is left. State in
+  $STATE/reports/tournament/ (group_*.json, dead.json, tournament.json). New brains in the repo join
+  automatically with a fresh $1,000. Daily report 20:00 Muscat, /status = leaderboard.
 - Telegram (optional): `TELEGRAM_BOT_TOKEN`; first chat to send /start becomes owner (saved in
   reports/telegram_owner.json) or `TELEGRAM_CHAT_ID`. /status replies with the latest status.
 - Outputs in `$STATE_DIR`: brains/*.npy, reports/evo/log.csv, reports/test_last_6m.txt,
