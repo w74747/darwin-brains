@@ -119,13 +119,15 @@ def test_five_minute_settings(monkeypatch):
 
 
 def test_budget_ledger(evo, monkeypatch, tmp_path):
-    monkeypatch.setattr(evo, "LEDGER", str(tmp_path / "spend.csv"))
+    monkeypatch.setattr(evo, "CODE", str(tmp_path))
+    (tmp_path / "ledger").mkdir()
     assert evo.month_spend() == 0
     month = evo.NOW.strftime("%Y-%m")
-    (tmp_path / "spend.csv").write_text(f"date,hours,cost,interval,result\n{month}-01,2,0.68,5m,failed\n"
+    (tmp_path / "ledger" / "spend_4h.csv").write_text(f"date,hours,cost,interval,result\n{month}-05,1,0.30,4h,x\n")
+    (tmp_path / "ledger" / "spend.csv").write_text(f"date,hours,cost,interval,result\n{month}-01,2,0.68,5m,failed\n"
                                         f"{month}-02,3,1.02,5m,passed\n2000-01-01,9,9,5m,failed\n"
                                         f"{month}-03,1,0.50,5m,stopped (by hand, stuck)\nbroken\n")
-    assert np.isclose(evo.month_spend(), 2.20)      # a comma in a note or a broken line must not crash a pod
+    assert np.isclose(evo.month_spend(), 2.50)      # all ledger files count; a comma or broken line never crashes
 
 
 def test_repo_ledger_parses():
@@ -257,3 +259,53 @@ def test_deliver_pushes_candidates_even_if_a_brain_file_is_missing(tmp_path):
     files = run("git", "ls-tree", "-r", "--name-only", "main", cwd=remote)
     assert "brains/candidate_1.npy" in files and "brains/candidate_2.json" in files
     assert "collected:2/3" in run("git", "show", "main:ledger/spend.csv", cwd=remote)
+
+
+# ---- profit levers
+def test_short_positions_and_pnl(evo, monkeypatch):
+    monkeypatch.setattr(evo, "SHORT", True)
+    pos = evo.decide(np.array([[2.0, 0.1, -0.1, -2.0]]))
+    assert pos.tolist() == [[1, 0, 0, -1]]                  # dead zone = cash
+    nxt = np.array([0.0, 0.0, 0.0, -0.10], np.float32)      # a 10% fall while short
+    p = evo.pnl_bars(np.array([[0, 0, -1, -1]], np.float32), nxt)
+    assert np.isclose(np.exp(p.sum()), (1 - evo.FEE) * 1.10)   # one fee, +10% from the fall
+
+
+def test_long_only_never_shorts(evo):
+    assert evo.decide(np.array([[-5.0, 5.0]])).tolist() == [[0, 1]]
+
+
+def test_torch_matches_numpy_with_short_and_v2(evo, monkeypatch):
+    torch = pytest.importorskip("torch")
+    monkeypatch.setattr(evo, "SHORT", True)
+    monkeypatch.setattr(evo, "FEATURES", "v2")
+    monkeypatch.setattr(evo, "WARMUP", 420)
+    monkeypatch.setattr(evo, "N_FEAT", 16)
+    sets = evo.prep_train(["AAAUSDT", "BBBUSDT"])
+    assert sets[0]["X"].shape[1] == 16
+    G = np.random.default_rng(5).normal(0, 0.5, (8, evo.genome_size())).astype(np.float32)
+    _, per_np, dd_np = evo.score(G, sets, "tr")
+    act_np = evo.LAST_ACTIVITY.copy()
+    evo._TORCH = (torch, "cpu")
+    try:
+        _, per_t, dd_t = evo.score(G, sets, "tr")
+    finally:
+        evo._TORCH = False
+    assert np.allclose(per_np, per_t, atol=1e-5) and np.allclose(dd_np, dd_t, atol=1e-4)
+    assert np.allclose(act_np, evo.LAST_ACTIVITY, atol=1e-6)
+
+
+def test_v2_features_do_not_look_ahead(evo, monkeypatch):
+    monkeypatch.setattr(evo, "FEATURES", "v2")
+    monkeypatch.setattr(evo, "WARMUP", 420)
+    df = evo.load("AAAUSDT", evo.TRAIN_START, evo.TRAIN_END).iloc[:3000].reset_index(drop=True)
+    btc = evo.load("BBBUSDT", evo.TRAIN_START, evo.TRAIN_END)[["t", "c"]]
+    X_full, _, _ = evo.features(df, btc)
+    X_cut, _, _ = evo.features(df.iloc[:2000].reset_index(drop=True), btc)
+    assert np.allclose(X_full[1500:2000], X_cut[1500:2000], equal_nan=True)   # the future never changes the past
+
+
+def test_min_return_hurdle(evo, monkeypatch):
+    sets = evo.prep_train(["AAAUSDT"])
+    monkeypatch.setattr(evo, "MIN_RETURN", 0.15)
+    assert np.isclose(evo.rent_per_day(sets), np.log1p(0.15) / 365)

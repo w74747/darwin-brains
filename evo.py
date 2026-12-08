@@ -35,7 +35,7 @@ CODE = os.path.dirname(os.path.abspath(__file__))        # the repo: delivered b
 
 # candle size: 5m for fast scalping (default). Feature windows are counted in candles, not hours.
 INTERVAL = os.environ.get("INTERVAL", "5m")
-BAR_MIN = {"1m": 1, "3m": 3, "5m": 5, "15m": 15, "30m": 30, "1h": 60}[INTERVAL]
+BAR_MIN = {"1m": 1, "3m": 3, "5m": 5, "15m": 15, "30m": 30, "1h": 60, "2h": 120, "4h": 240}[INTERVAL]
 BAR_MS = BAR_MIN * 60_000
 BARS_PER_DAY = 1440 // BAR_MIN
 BAR_VOL = 0.01 * math.sqrt(BAR_MIN / 60)                  # typical move of one candle (1% per hour)
@@ -51,6 +51,18 @@ TRAIN_END = TEST_START                                # evolution + held-out mon
 FEE = float(os.environ.get("FEE", "0.001"))          # per side: 0.001 = Binance spot 0.1%
 RENT = float(os.environ.get("RENT", "0"))             # $ of compute each brain must earn back on $1,000
 HIDDEN = (16, 8)
+# ---- profit levers (all off by default = the brains we already have)
+MIN_RETURN = float(os.environ.get("MIN_RETURN", "0"))  # yearly return a brain must make to live / pass (0.15 = 15%)
+SHORT = os.environ.get("SHORT") == "1"                  # 1 = may also bet on a fall (futures-style short, paper only)
+SHORT_DZ = float(os.environ.get("SHORT_DZ", "0.5"))     # |output| below this = cash (only with SHORT)
+FEATURES = os.environ.get("FEATURES", "v1")             # v2 = + long trend, BTC market trend (16 inputs)
+WARMUP = 420 if FEATURES == "v2" else 100               # candles needed before the first decision
+
+
+def config():
+    """settings a brain was born with: it must trade with the same ones"""
+    return dict(interval=INTERVAL, fee=FEE, short=SHORT, short_dz=SHORT_DZ, features=FEATURES,
+                min_return=MIN_RETURN, rent=RENT)
 
 
 # ---------------------------------------------------------------- telegram
@@ -224,11 +236,12 @@ def cmd_download(a):
 
 def load(symbol, start, end):
     df = pd.read_csv(data_path(symbol))
-    return df[(df.t >= ms(start) - 200 * BAR_MS) & (df.t < ms(end))].reset_index(drop=True)
+    return df[(df.t >= ms(start) - (WARMUP + 100) * BAR_MS) & (df.t < ms(end))].reset_index(drop=True)
 
 
 # ---------------------------------------------------------------- features
-def features(df):
+def features(df, btc=None):
+    """btc: BTCUSDT candles (t, c) for the market-trend inputs of FEATURES=v2"""
     c, v = df.c, df.v.clip(lower=1e-9)
     lr = np.log(c).diff()
     f = pd.DataFrame(index=df.index)
@@ -245,14 +258,21 @@ def features(df):
     f["volz"] = (lv - lv.rolling(72).mean()) / lv.rolling(72).std().replace(0, 1)
     hr = (df.t // 3600_000) % 24
     f["hs"], f["hc"] = np.sin(2 * np.pi * hr / 24), np.cos(2 * np.pi * hr / 24)
+    if FEATURES == "v2":
+        f["r288"] = np.log(c / c.shift(288)) / (BAR_VOL * np.sqrt(288))          # the big trend
+        f["sma400"] = (c / c.rolling(400).mean() - 1) / (10 * BAR_VOL)
+        b = (btc if btc is not None else df)[["t", "c"]]
+        bc = pd.Series(df.t.map(dict(zip(b.t, b.c))).to_numpy(), index=df.index).ffill()
+        f["btc24"] = np.log(bc / bc.shift(24)) / (BAR_VOL * np.sqrt(24))          # what the whole market does
+        f["btc288"] = np.log(bc / bc.shift(288)) / (BAR_VOL * np.sqrt(288))
     X = f.clip(-5, 5).to_numpy(np.float32)
     nxt = (c.shift(-1) / c - 1).to_numpy(np.float32)   # return of the NEXT bar
     ok = ~np.isnan(X).any(1) & ~np.isnan(nxt)
-    ok[:100] = False
+    ok[:WARMUP] = False
     return X, nxt, ok
 
 
-N_FEAT = 12
+N_FEAT = 16 if FEATURES == "v2" else 12
 
 
 # ---------------------------------------------------------------- brains
@@ -276,7 +296,7 @@ def unpack(G):
 
 
 def think(G, X):
-    """returns positions (P, T): 1 = holding the coin, 0 = in cash"""
+    """returns positions (P, T): 1 = holding the coin, 0 = in cash, -1 = short (only with SHORT=1)"""
     h = X[None]                                         # (1,T,F)
     layers = unpack(G)
     for j, (W, b) in enumerate(layers):
@@ -284,7 +304,14 @@ def think(G, X):
         h += b[:, None]
         if j < len(layers) - 1:
             np.tanh(h, out=h)
-    return (h[..., 0] > 0).astype(np.float32)
+    return decide(h[..., 0])
+
+
+def decide(out):
+    """network output -> position. Long-only: > 0 = hold. SHORT: > dz long, < -dz short, else cash"""
+    if SHORT:
+        return ((out > SHORT_DZ).astype(np.float32) - (out < -SHORT_DZ).astype(np.float32))
+    return (out > 0).astype(np.float32)
 
 
 def pnl_bars(pos, nxt):
@@ -294,14 +321,22 @@ def pnl_bars(pos, nxt):
 
 
 # ---------------------------------------------------------------- evolution
+def _btc(start, end):
+    """BTC candles for the market-trend inputs (FEATURES=v2 only)"""
+    if FEATURES == "v2" and os.path.exists(data_path("BTCUSDT")):
+        return load("BTCUSDT", start, end)[["t", "c"]]
+    return None
+
+
 def prep_train(coins, final=False):
     sets = []
     end = TEST_END if final else TRAIN_END
+    btc = _btc(TRAIN_START, end)
     for s in coins:
         if not os.path.exists(data_path(s)):
             continue
         df = load(s, TRAIN_START, end)
-        X, nxt, ok = features(df)
+        X, nxt, ok = features(df, btc)
         month = pd.to_datetime(df.t, unit="ms").dt.to_period("M").astype(str)
         mid = pd.factorize(month)[0]
         held = (mid % 4 == 3)                            # every 4th month is held out (interleaved)
@@ -368,7 +403,8 @@ def _coin_score_torch(d, G, key):
                 h = torch.matmul(h, W) + b[:, None]
                 if j < len(layers) - 1:
                     h = torch.tanh(h)
-            pos = (h[..., 0] > 0).float()
+            o = h[..., 0]
+            pos = ((o > SHORT_DZ).float() - (o < -SHORT_DZ).float()) if SHORT else (o > 0).float()
             chg = torch.abs(torch.diff(pos, dim=1, prepend=torch.zeros_like(pos[:, :1])))
             p = (torch.log1p(pos * nxt) + chg * fee)[:, m].double()
             eq = torch.cumsum(p, 1)
@@ -434,10 +470,9 @@ MAX_DD = 0.35
 
 def rent_per_day(sets):
     """the compute bill spread over the training days: a brain must earn this on top of fees to live"""
-    if RENT <= 0:
-        return 0.0
     days = np.mean([d["tr"].sum() / BARS_PER_DAY for d in sets])
-    return math.log1p(RENT / 1000) / days
+    rent = math.log1p(RENT / 1000) / days if RENT > 0 else 0.0
+    return max(rent, math.log1p(MIN_RETURN) / 365)       # MIN_RETURN: a brain must earn this much a year to live
 
 
 def seed_brains():
@@ -618,11 +653,12 @@ def cmd_test(a, brain=None, quiet=False):
     g = np.load(brain or f"{BRAINS}/best.npy")[None]
     os.makedirs(REPORTS, exist_ok=True)
     lines, finals, holds, per_coin = [], [], [], {}
+    btc = _btc(TEST_START, TEST_END)
     for s in a.coins:
         if not os.path.exists(data_path(s)):
             continue
         df = load(s, TEST_START, TEST_END)
-        X, nxt, ok = features(df)
+        X, nxt, ok = features(df, btc)
         ok &= df.t.to_numpy() >= ms(TEST_START)
         pos = think(g, X)
         p = pnl_bars(pos, np.nan_to_num(nxt))[0][ok]
@@ -638,9 +674,11 @@ def cmd_test(a, brain=None, quiet=False):
     wins = sum(f > 1000 for f in finals)
     avg_trades = np.mean([v[2] for v in per_coin.values()])
     min_exam = float(os.environ.get("MIN_EXAM_TRADES", "6"))
-    passed = np.mean(finals) > 1000 + RENT and wins > len(finals) / 2 and avg_trades >= min_exam
+    need = max(1000 + RENT, 1000 * (1 + MIN_RETURN) ** (TEST_MONTHS / 12))   # MIN_RETURN: the yearly hurdle
+    passed = np.mean(finals) > need and wins > len(finals) / 2 and avg_trades >= min_exam
     lines.append(f"average trades per coin {avg_trades:.1f} (needs >= {min_exam:g}: an idle brain is not a skilled one)")
-    lines.append(f"profitable on {wins}/{len(finals)} coins, needs average > ${1000 + RENT:,.2f} (rent ${RENT:g})"
+    lines.append(f"profitable on {wins}/{len(finals)} coins, needs average > ${need:,.2f} (rent ${RENT:g}"
+                 f"{f', yearly hurdle {MIN_RETURN:.0%}' if MIN_RETURN else ''})"
                  f"  ->  {'PASSED' if passed else 'FAILED (this brain dies)'}")
     out = "\n".join(lines)
     print(out)
@@ -650,9 +688,24 @@ def cmd_test(a, brain=None, quiet=False):
            + f"\nربح في {wins} من {len(finals)} عملة" + (f" · الإيجار المطلوب: {RENT:g}$" if RENT else ""))
     open(f"{REPORTS}/test_last_{TEST_MONTHS}m.txt", "w").write(out + "\n")
     a._exam = dict(avg=float(np.mean(finals)), hold=float(np.mean(holds)), wins=int(wins), coins=len(finals),
-                   avg_trades=float(avg_trades),
+                   avg_trades=float(avg_trades), passed=bool(passed),
                    per_coin=per_coin)                   # coin: [bot $, hold $, trades]
     return passed
+
+
+EXAMS = os.path.join(CODE, "ledger", f"exams{'_' + os.environ['EXP'] if os.environ.get('EXP') else ''}.csv")       # every exam a pod gives, passed or not: honest experiment record
+
+
+def log_exam(ex, attempt, run):
+    os.makedirs(os.path.dirname(EXAMS), exist_ok=True)
+    new = not os.path.exists(EXAMS)
+    c = config()
+    with open(EXAMS, "a") as f:
+        if new:
+            f.write("date,interval,fee,short,features,min_return,attempt,run,avg,hold,wins,coins,avg_trades,passed\n")
+        f.write(f"{datetime.now(timezone.utc):%Y-%m-%d %H:%M},{c['interval']},{c['fee']},{int(c['short'])},"
+                f"{c['features']},{c['min_return']},{attempt},{run},{ex['avg']:.2f},{ex['hold']:.2f},"
+                f"{ex['wins']},{ex['coins']},{ex['avg_trades']:.1f},{int(ex['passed'])}\n")
 
 
 # ---------------------------------------------------------------- paper trading
@@ -751,21 +804,23 @@ def cmd_auto(a):
 
 
 # ---------------------------------------------------------------- RunPod (one GPU session)
-LEDGER = os.path.join(CODE, "ledger", "spend.csv")      # committed to the repo: survives pod deletion
+EXP = os.environ.get("EXP", "")                          # experiment tag: own ledger file + brain names, so
+_SUF = f"_{EXP}" if EXP else ""                         # pods running side by side never collide on git push
+LEDGER = os.path.join(CODE, "ledger", f"spend{_SUF}.csv")   # committed to the repo: survives pod deletion
 
 
 def month_spend():
-    if not os.path.exists(LEDGER):
-        return 0.0
-    import csv                                         # tolerant: a note with a comma must never stop a session
+    """this month's GPU spend over ALL ledger files (every experiment pays from the same budget)"""
+    import csv, glob                                   # tolerant: a note with a comma must never stop a session
     month, total = NOW.strftime("%Y-%m"), 0.0
-    with open(LEDGER, newline="") as f:
-        for row in csv.reader(f):
-            try:
-                if row[0][:7] == month:
-                    total += float(row[2])
-            except (IndexError, ValueError):            # header or a broken line
-                pass
+    for path in glob.glob(os.path.join(CODE, "ledger", "spend*.csv")):
+        with open(path, newline="") as f:
+            for row in csv.reader(f):
+                try:
+                    if row[0][:7] == month:
+                        total += float(row[2])
+                except (IndexError, ValueError):        # header or a broken line
+                    pass
     return total
 
 
@@ -781,7 +836,11 @@ def cmd_pod(a):
     if spent >= budget:
         tg(f"🛑 ميزانية الشهر خلصت: صرفنا {spent:.2f}$ من {budget:.2f}$. ما بدأت تطوّر جديد.")
         print("budget exhausted"); return
-    tg(f"🚀 بدأ التطوّر على كرت الشاشة · شموع {INTERVAL} · الصرف هذا الشهر {spent:.2f}$ من {budget:.2f}$")
+    lever = " · ".join(x for x in (f"تجربة {EXP}" if EXP else "", "Short" if SHORT else "",
+                                    "معلومات v2" if FEATURES == "v2" else "",
+                                    f"شرط ربح {MIN_RETURN:.0%} سنوياً" if MIN_RETURN else "") if x)
+    tg(f"🚀 بدأ التطوّر على كرت الشاشة · شموع {INTERVAL}" + (f" · {lever}" if lever else "")
+       + f" · الصرف هذا الشهر {spent:.2f}$ من {budget:.2f}$")
     cmd_download(a)
     if os.environ.get("COLLECT") == "1":
         return pod_collect(a, t0, deadline, price, budget, spent)
@@ -815,7 +874,7 @@ def cmd_pod(a):
         np.save(f"{CODE}/brains/{name}.npy", np.load(f"{BRAINS}/{'final' if final else 'best'}.npy"))
         if final:                                       # the exam-taker never saw the exam months: clean seed later
             np.save(f"{CODE}/brains/{name}_exam.npy", np.load(f"{BRAINS}/best.npy"))
-        json.dump(dict(date=NOW.strftime("%Y-%m-%d %H:%M"), interval=INTERVAL, fee=FEE, rent=RENT,
+        json.dump(dict(date=NOW.strftime("%Y-%m-%d %H:%M"), **config(),
                        retrained_on_all_data=final, exam=getattr(a, "_exam", {})),
                   open(f"{CODE}/brains/{name}.json", "w"), indent=1)
         result = "passed" if name == "latest" else f"passed:{name}"
@@ -869,7 +928,9 @@ def pod_collect(a, t0, deadline, price, budget, spent):
     hours_before = ses["hours"]
     if ses["attempt"]:
         tg(f"♻️ الجلسة كمّلت بعد إعادة التشغيل: {ses['attempt']} محاولات خلصت، ونجح {ses['found']} من {ses['tested']}")
-    n = len([f for f in os.listdir(f"{CODE}/brains") if f.startswith("candidate_") and f.endswith(".npy")])
+    pre = f"candidate_{EXP + '_' if EXP else ''}"      # e.g. candidate_4h_1 for EXP=4h
+    n = len([f for f in os.listdir(f"{CODE}/brains") if f.startswith(pre) and f[len(pre):-4].isdigit()
+             and f.endswith(".npy")])
     found, tested, took, attempt = ses["found"], ses["tested"], 0.0, ses["attempt"]
     target = int(os.environ.get("TARGET", "0"))          # stop once this many brains passed (0 = use all the time)
     while attempt < a.attempts and not (target and found >= target):
@@ -887,19 +948,21 @@ def pod_collect(a, t0, deadline, price, budget, spent):
         took = time.time() - t_att
         for r in range(1, a.runs + 1):
             tested += 1
-            if cmd_test(a, f"{BRAINS}/run{r}.npy", quiet=True):
+            ok = cmd_test(a, f"{BRAINS}/run{r}.npy", quiet=True)
+            log_exam(a._exam, attempt, r)
+            if ok:
                 n += 1; found += 1
-                np.save(f"{CODE}/brains/candidate_{n}.npy", np.load(f"{BRAINS}/run{r}.npy"))
+                np.save(f"{CODE}/brains/{pre}{n}.npy", np.load(f"{BRAINS}/run{r}.npy"))
                 ex = a._exam
-                json.dump(dict(date=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"), interval=INTERVAL,
-                               fee=FEE, rent=RENT, attempt=attempt, run=r, retrained_on_all_data=False,
+                json.dump(dict(date=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"), **config(),
+                               attempt=attempt, run=r, retrained_on_all_data=False,
                                seeded_from=os.environ.get("SEED_BRAINS", ""), exam_contaminated=seeds_saw_exam(),
                                exam=ex),
-                          open(f"{CODE}/brains/candidate_{n}.json", "w"), indent=1)
+                          open(f"{CODE}/brains/{pre}{n}.json", "w"), indent=1)
                 for ext in ("npy", "json"):
-                    shutil.copy(f"{CODE}/brains/candidate_{n}.{ext}", keep_dir)
-                tg(f"✅ عقل ناجح رقم {n}: 1,000$ ← {ex['avg']:,.2f}$ (الاحتفاظ {ex['hold']:,.2f}$) · ربح في {ex['wins']} من {ex['coins']}")
-                deliver_now(f"[pod] candidate brain {n} passed the exam")
+                    shutil.copy(f"{CODE}/brains/{pre}{n}.{ext}", keep_dir)
+                tg(f"✅ عقل ناجح {pre}{n}: 1,000$ ← {ex['avg']:,.2f}$ (الاحتفاظ {ex['hold']:,.2f}$) · ربح في {ex['wins']} من {ex['coins']}")
+                deliver_now(f"[pod] {pre}{n} passed the exam")
         ses.update(attempt=attempt, found=found, tested=tested, hours=hours_before + (time.time() - t0) / 3600)
         json.dump(ses, open(ses_path, "w"))
     hours = hours_before + (time.time() - t0) / 3600
