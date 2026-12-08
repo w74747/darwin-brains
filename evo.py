@@ -82,7 +82,13 @@ SHORT_DZ = float(os.environ.get("SHORT_DZ", "0.5"))     # |output| below this = 
 FEATURES = os.environ.get("FEATURES", "v1")             # v2 = + long trend, BTC market trend (16 inputs)
 #                                                         v3 = v2 + buy/sell pressure, whales, liquidity,
 #                                                              market breadth, ETH, strength vs BTC, funding (24)
-WARMUP = 420 if FEATURES in ("v2", "v3") else 100       # candles needed before the first decision
+#                                                         fx1 = v2 + forex drivers (forex only, 29 inputs):
+#                                                              day of week, sessions, USD/JPY strength, gold,
+#                                                              unusual activity, yesterday's high/low,
+#                                                              US 2y yield, 10y-2y curve, VIX (FRED, key needed)
+WARMUP = 480 if FEATURES == "fx1" else 420 if FEATURES in ("v2", "v3") else 100   # candles before the first decision
+if FEATURES == "fx1" and os.environ.get("MARKET") != "forex":
+    raise SystemExit("FEATURES=fx1 is for MARKET=forex")
 if os.environ.get("MARKET") == "forex" and FEATURES == "v3":
     raise SystemExit("FEATURES=v3 uses buy/sell volume and funding, which forex does not have: use v2 with MARKET=forex")
 # MIXED=1: the trading style is in the genes, evolution finds where the profit is.
@@ -305,6 +311,9 @@ def cmd_download(a):
             print(f"{len(df)} candles" + (f", last close {df.c.iloc[-1]:g}" if s in FX_FEE and len(df) else ""))
         except Exception as e:
             print("failed:", e)
+    if FEATURES == "fx1" and not getattr(a, "_fred", False):
+        a._fred = True
+        download_fred()
     if FEATURES == "v3" and MARKET != "forex" and not getattr(a, "_fund", False):
         a._fund = True                                  # funding does not depend on the candle size
         for s in a.coins:
@@ -482,7 +491,7 @@ def features(df, btc=None, fund=None):
     f["volz"] = (lv - lv.rolling(72).mean()) / lv.rolling(72).std().replace(0, 1)
     hr = (df.t // 3600_000) % 24
     f["hs"], f["hc"] = np.sin(2 * np.pi * hr / 24), np.cos(2 * np.pi * hr / 24)
-    if FEATURES in ("v2", "v3"):
+    if FEATURES in ("v2", "v3", "fx1"):
         f["r288"] = np.log(c / c.shift(288)) / (BAR_VOL * np.sqrt(288))          # the big trend
         f["sma400"] = (c / c.rolling(400).mean() - 1) / (10 * BAR_VOL)
         b = (btc if btc is not None else df)[["t", "c"]]
@@ -510,6 +519,8 @@ def features(df, btc=None, fund=None):
             f["fund"] = (fr.fillna(0) * 1e4).to_numpy()                           # 1 = 0.01% per 8 h (normal)
         else:
             f["fund"] = 0.0
+    if FEATURES == "fx1":
+        fx_inputs(f, df, btc)
     X = f.clip(-5, 5).to_numpy(np.float32)
     nxt = (c.shift(-1) / c - 1).to_numpy(np.float32)   # return of the NEXT bar
     ok = ~np.isnan(X).any(1) & ~np.isnan(nxt)
@@ -517,7 +528,7 @@ def features(df, btc=None, fund=None):
     return X, nxt, ok
 
 
-N_FEAT = {"v2": 16, "v3": 24}.get(FEATURES, 12)
+N_FEAT = {"v2": 16, "v3": 24, "fx1": 29}.get(FEATURES, 12)
 
 
 # ---------------------------------------------------------------- brains
@@ -601,6 +612,85 @@ def prep_mixed(coins, final=False):
     return out
 
 
+FRED_SERIES = {"DGS2": "us2y", "DGS10": "us10y", "VIXCLS": "vix"}   # daily, from FRED (free key: FRED_API_KEY)
+
+
+def fred_path(sid):
+    return f"{DATA}/FRED_{sid}.csv"
+
+
+def download_fred():
+    """US 2y / 10y yields and VIX, daily since 2019. The key is read from the env and never printed."""
+    key = os.environ.get("FRED_API_KEY", "")
+    if not key:
+        raise SystemExit("FEATURES=fx1 needs FRED_API_KEY (free key, set it in RunPod secrets / Railway variables)")
+    os.makedirs(DATA, exist_ok=True)
+    for sid in FRED_SERIES:
+        url = (f"https://api.stlouisfed.org/fred/series/observations?series_id={sid}&api_key={key}"
+               f"&file_type=json&observation_start=2019-01-01")
+        try:
+            with urllib.request.urlopen(url, timeout=60) as r:
+                obs = json.loads(r.read())["observations"]
+        except urllib.error.HTTPError as e:
+            raise SystemExit(f"FRED {sid}: HTTP {e.code} (check FRED_API_KEY)") from None
+        except Exception as e:
+            raise SystemExit(f"FRED {sid}: download failed ({type(e).__name__})") from None
+        df = pd.DataFrame([(o["date"], o["value"]) for o in obs if o["value"] not in (".", "")], columns=["date", "v"])
+        df.to_csv(fred_path(sid), index=False)
+        print(f"FRED {sid}: {len(df)} days, last {df.date.iloc[-1]} = {df.v.iloc[-1]}", flush=True)
+
+
+def fred_on(t_ms):
+    """FRED values known at each candle time. A day's value is used from the NEXT day on (no look-ahead)."""
+    out = pd.DataFrame(dict(t=np.asarray(t_ms, dtype="int64")))
+    for sid, name in FRED_SERIES.items():
+        p = fred_path(sid)
+        if not os.path.exists(p):
+            raise SystemExit(f"missing {p}: run  python evo.py download  with FRED_API_KEY set")
+        d = pd.read_csv(p)
+        d["t"] = (pd.to_datetime(d.date) + pd.Timedelta(days=1)).values.astype("datetime64[ms]").astype("int64")  # known next day
+        out = pd.merge_asof(out.sort_values("t"), d[["t", "v"]].rename(columns={"v": name}).sort_values("t"),
+                            on="t", direction="backward")
+    return out
+
+
+def fx_market(dfs):
+    """forex market table: close of every instrument on one time axis + FRED values"""
+    closes = pd.concat({s: d.set_index("t").c for s, d in dfs.items()}, axis=1).sort_index().ffill()
+    m = closes.reset_index().rename(columns={"index": "t"})
+    m["c"] = m[REF] if REF in m else m.iloc[:, 1]
+    fr = fred_on(m.t)
+    return m.merge(fr, on="t", how="left")
+
+
+def fx_inputs(f, df, mkt):
+    """forex drivers beyond price (13 inputs). mkt: fx_market() table. Only data known at the candle."""
+    t = pd.to_datetime(df.t, unit="ms")
+    dow = t.dt.dayofweek
+    f["dows"], f["dowc"] = np.sin(2 * np.pi * dow / 7).to_numpy(), np.cos(2 * np.pi * dow / 7).to_numpy()
+    hr = t.dt.hour
+    f["asia"] = ((hr >= 0) & (hr < 7)).astype(float).to_numpy()                 # Tokyo session (UTC)
+    f["overlap"] = ((hr >= 13) & (hr < 16)).astype(float).to_numpy()           # London + New York together
+    m = df[["t"]].merge(mkt, on="t", how="left").ffill()
+    k = 24
+    def r(col):
+        return (np.log(m[col] / m[col].shift(k)) / (BAR_VOL * np.sqrt(k))).to_numpy() if col in m else 0.0
+    f["usd"] = (-np.nan_to_num(r("EURUSD")) - np.nan_to_num(r("GBPUSD")) + np.nan_to_num(r("USDJPY"))) / 3
+    f["jpy"] = -(np.nan_to_num(r("USDJPY")) + np.nan_to_num(r("EURJPY")) + np.nan_to_num(r("GBPJPY"))) / 3
+    f["gold"] = r("XAUUSD") if "XAUUSD" in m else 0.0
+    a = np.log(df.c).diff().abs()
+    f["unusual"] = (a.rolling(4).mean() / a.rolling(480).mean().replace(0, np.nan) - 1).to_numpy()
+    day = df.t // 86_400_000
+    hi, lo = df.h.groupby(day).max(), df.l.groupby(day).min()
+    ph, pl = day.map(hi.shift(1)), day.map(lo.shift(1))                       # yesterday's high / low
+    f["pdh"] = ((df.c - ph) / (df.c * 10 * BAR_VOL)).to_numpy()
+    f["pdl"] = ((df.c - pl) / (df.c * 10 * BAR_VOL)).to_numpy()
+    us2y, us10y, vix = (pd.to_numeric(m[c], errors="coerce") for c in ("us2y", "us10y", "vix"))
+    f["us2y"] = (us2y - us2y.shift(5 * 24 * 60 // BAR_MIN)).to_numpy() * 5    # yield change over ~5 days
+    f["curve"] = (us10y - us2y).to_numpy()                                    # 10y - 2y (recession signal)
+    f["vix"] = ((vix - 20) / 10).to_numpy()
+
+
 def market_table(dfs):
     """the whole market on one time axis: t, c (BTC close), eth (ETH close), breadth (-1..1: how many of
     the coins rose over the last 24 candles). dfs: {symbol: candles}"""
@@ -616,8 +706,10 @@ def market_table(dfs):
 
 def _btc(start, end, coins=None):
     """market inputs (FEATURES v2/v3): BTC close, and for v3 ETH + market breadth of all coins"""
-    if FEATURES not in ("v2", "v3") or not os.path.exists(data_path(REF)):
+    if FEATURES not in ("v2", "v3", "fx1") or not os.path.exists(data_path(REF)):
         return None
+    if FEATURES == "fx1":
+        return fx_market({s: load(s, start, end) for s in (coins or COINS) if os.path.exists(data_path(s))})
     if FEATURES == "v2":
         return load(REF, start, end)[["t", "c"]]
     return market_table({s: load(s, start, end) for s in (coins or COINS) if os.path.exists(data_path(s))})

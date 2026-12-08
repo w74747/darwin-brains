@@ -87,6 +87,11 @@ Commands: `download | evolve [--final] | test | paper | auto | pod`.
   Files data/FX_<sym>_<interval>.csv. VOL_HOUR 0.1% (vs crypto 1%) scales inputs. REF=EURUSD as market input,
   GBPUSD as 2nd. v3 not allowed (no buy/sell split, no funding). config()["assets"]; forex brains are kept
   out of the tournament until a live forex feed exists (e.g. OANDA demo API key set by Abdullah).
+- FEATURES=fx1 (forex only, 29 inputs) = v2 + dow sin/cos, asia + London/NY overlap flags (UTC), usd and jpy
+  strength (24-candle moves of the pairs), gold trend, unusual activity (4 vs 480 candle mean |move|),
+  distance to yesterday's high/low, FRED daily DGS2 change, 10y-2y curve, VIX (FRED value used from the next
+  day). FRED_API_KEY env (Railway var / RunPod secret fred_key, set by Abdullah): read from env only, never
+  printed (tested). fx_market() = all instrument closes on one axis + FRED.
 - MIXED=1: the trading style is in the genes (2 extra genes): candle size from MIX_INTERVALS
   (default 15m,1h,4h) x market (spot long-only FEE, or futures long/short FUT_FEE=0.0005). Population is
   scored per style (score() takes {style: sets}); children inherit the style, 5% re-draw it; the exam

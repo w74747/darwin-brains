@@ -590,3 +590,69 @@ def test_fx_scale_fixes_point_size():
     assert np.isclose(out.c.iloc[0], 2660)
     with pytest.raises(SystemExit):
         m.fx_scale("EURUSD", df.assign(c=[7.0, 7.0]))
+
+
+# ---- fx1: forex drivers (sessions, USD/JPY strength, gold, FRED)
+@pytest.fixture
+def fx1(monkeypatch, tmp_path):
+    monkeypatch.setenv("MARKET", "forex"); monkeypatch.setenv("FEATURES", "fx1")
+    monkeypatch.setenv("STATE_DIR", str(tmp_path)); monkeypatch.setenv("INTERVAL", "1h")
+    import evo as m
+    m = importlib.reload(m)
+    os.makedirs(m.DATA, exist_ok=True)
+    rng = np.random.default_rng(7)
+    t0 = m.ms(m.TRAIN_START)
+    T = int((pd.Timestamp.now("UTC") - pd.Timestamp(m.TRAIN_START, tz="UTC")).total_seconds() // 3600) - 2
+    t = t0 + np.arange(T) * 3600_000
+    for s, p0 in (("EURUSD", 1.1), ("GBPUSD", 1.3), ("USDJPY", 140), ("XAUUSD", 2000)):
+        c = p0 * np.exp(np.cumsum(rng.normal(0, 0.001, T))); v = rng.lognormal(5, 1, T)
+        pd.DataFrame(dict(t=t, o=c, h=c * 1.0005, l=c * 0.9995, c=c, v=v, ct=t + 3599_999, qv=v * c, n=1.0,
+                          tb=v / 2)).to_csv(m.data_path(s), index=False)
+    days = pd.date_range("2019-01-01", pd.Timestamp.now().normalize(), freq="B")
+    for sid, base in (("DGS2", 4.0), ("DGS10", 4.3), ("VIXCLS", 18.0)):
+        pd.DataFrame(dict(date=days.strftime("%Y-%m-%d"), v=base + rng.normal(0, 0.1, len(days)))) \
+          .to_csv(m.fred_path(sid), index=False)
+    yield m
+    for k in ("MARKET", "FEATURES", "INTERVAL"):
+        monkeypatch.delenv(k)
+    importlib.reload(m)
+
+
+def test_fx1_inputs(fx1):
+    sets = fx1.prep_train(["EURUSD", "GBPUSD", "USDJPY", "XAUUSD"])
+    X = sets[0]["X"][sets[0]["tr"]]
+    assert X.shape[1] == 29 and np.isfinite(X).all()
+    assert set(np.unique(X[:, 18])) <= {0.0, 1.0}              # asia session flag
+    assert sets[0]["fee"] == fx1.fee_of("EURUSD")
+
+
+def test_fx1_no_look_ahead(fx1):
+    dfs = {s: fx1.load(s, fx1.TRAIN_START, fx1.TRAIN_END).iloc[:3000].reset_index(drop=True)
+           for s in ("EURUSD", "GBPUSD", "USDJPY", "XAUUSD")}
+    full, _, _ = fx1.features(dfs["EURUSD"], fx1.fx_market(dfs))
+    cut = {s: d.iloc[:2000] for s, d in dfs.items()}
+    part, _, _ = fx1.features(cut["EURUSD"], fx1.fx_market(cut))
+    assert np.allclose(full[1500:2000], part[1500:2000], equal_nan=True)
+
+
+def test_fred_value_is_used_from_the_next_day(fx1):
+    d = pd.read_csv(fx1.fred_path("VIXCLS"))
+    day = pd.Timestamp(d.date.iloc[10])
+    on = fx1.fred_on([int((day + pd.Timedelta(hours=20)).timestamp() * 1000),
+                      int((day + pd.Timedelta(days=1, hours=1)).timestamp() * 1000)])
+    assert on.vix.iloc[0] == d.v.iloc[9] and on.vix.iloc[1] == d.v.iloc[10]
+
+
+def test_fred_needs_key_and_never_shows_it(fx1, monkeypatch, capsys):
+    monkeypatch.delenv("FRED_API_KEY", raising=False)
+    with pytest.raises(SystemExit) as e:
+        fx1.download_fred()
+    assert "FRED_API_KEY" in str(e.value)
+    monkeypatch.setenv("FRED_API_KEY", "SECRETKEY123")
+    import urllib.request
+    def boom(*a, **k):
+        raise urllib.error.HTTPError(a[0], 400, "Bad Request", None, None)
+    monkeypatch.setattr(urllib.request, "urlopen", boom)
+    with pytest.raises(SystemExit) as e:
+        fx1.download_fred()
+    assert "SECRETKEY123" not in str(e.value) and "SECRETKEY123" not in capsys.readouterr().out
