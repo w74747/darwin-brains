@@ -26,7 +26,9 @@ def evo(tmp_path, monkeypatch):
     for s in ("AAAUSDT", "BBBUSDT"):
         c = 100 * np.exp(np.cumsum(rng.normal(0, 0.01, T)))
         t = t0 + np.arange(T) * 3600_000
-        pd.DataFrame(dict(t=t, o=c, h=c, l=c, c=c, v=rng.lognormal(5, 1, T), ct=t + 3599_999)) \
+        v = rng.lognormal(5, 1, T)
+        pd.DataFrame(dict(t=t, o=c, h=c, l=c, c=c, v=v, ct=t + 3599_999, qv=v * c,
+                          n=rng.integers(1, 500, T), tb=v * rng.uniform(0.3, 0.7, T))) \
           .to_csv(m.data_path(s), index=False)
     return m
 
@@ -430,3 +432,109 @@ def test_mixed_torch_matches_numpy(mixed):
         m._TORCH = False
     assert np.allclose(per_np, per_t, atol=1e-5) and np.allclose(dd_np, dd_t, atol=1e-4)
     assert np.allclose(a_np, m.LAST_ACTIVITY, atol=1e-6)
+
+
+# ---- v3 inputs: buy/sell pressure, whales, liquidity, market breadth, funding
+@pytest.fixture
+def v3(evo, monkeypatch):
+    monkeypatch.setattr(evo, "FEATURES", "v3")
+    monkeypatch.setattr(evo, "WARMUP", 420)
+    monkeypatch.setattr(evo, "N_FEAT", 24)
+    f = pd.DataFrame(dict(t=evo.ms(evo.TRAIN_START) + np.arange(0, 20000) * 8 * 3600_000, rate=0.0001))
+    f.to_csv(evo.fund_path("AAAUSDT"), index=False)
+    return evo
+
+
+def test_bulk_parser_keeps_buy_volume():
+    import io, zipfile, evo as m
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("x.csv", "1735689600000,1,2,0.5,1.5,10,1735689899999,15,7,6,9,0\n")
+    df = m.parse_bulk(buf.getvalue())
+    assert df.tb.iloc[0] == 6 and df.n.iloc[0] == 7 and df.qv.iloc[0] == 15
+
+
+def test_funding_parser():
+    import io, zipfile, evo as m
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("f.csv", "calc_time,funding_interval_hours,last_funding_rate\n1735689600000,8,0.00012\n")
+    f = m._parse_funding(buf.getvalue())
+    assert f.t.tolist() == [1735689600000] and np.isclose(f.rate.iloc[0], 0.00012)
+
+
+def test_v3_inputs_shape_and_values(v3):
+    sets = v3.prep_train(["AAAUSDT", "BBBUSDT"])
+    X = sets[0]["X"][sets[0]["tr"]]
+    assert X.shape[1] == 24 and np.isfinite(X).all()
+    assert np.allclose(X[:, -1], 1.0)                       # funding 0.01% = 1
+    assert np.abs(X[:, 21]).max() <= 2                      # breadth in -2..2
+
+
+def test_v3_inputs_do_not_look_ahead(v3):
+    dfs = {s: v3.load(s, v3.TRAIN_START, v3.TRAIN_END).iloc[:3000].reset_index(drop=True) for s in ("AAAUSDT", "BBBUSDT")}
+    fund = v3.load_funding("AAAUSDT")
+    full, _, _ = v3.features(dfs["AAAUSDT"], v3.market_table(dfs), fund)
+    cut = {s: d.iloc[:2000] for s, d in dfs.items()}
+    part, _, _ = v3.features(cut["AAAUSDT"], v3.market_table(cut), fund)
+    assert np.allclose(full[1500:2000], part[1500:2000], equal_nan=True)
+
+
+def test_v3_torch_matches_numpy(v3):
+    torch = pytest.importorskip("torch")
+    sets = v3.prep_train(["AAAUSDT", "BBBUSDT"])
+    G = np.random.default_rng(6).normal(0, 0.5, (6, v3.genome_size())).astype(np.float32)
+    _, per_np, _ = v3.score(G, sets, "tr")
+    v3._TORCH = (torch, "cpu")
+    try:
+        _, per_t, _ = v3.score(G, sets, "tr")
+    finally:
+        v3._TORCH = False
+    assert np.allclose(per_np, per_t, atol=1e-5)
+
+
+def test_v3_needs_buy_volume(v3):
+    df = v3.load("AAAUSDT", v3.TRAIN_START, v3.TRAIN_END).iloc[:600].drop(columns=["tb"])
+    with pytest.raises(SystemExit):
+        v3.features(df)
+
+
+# ---- bigger brain, weight penalty, month rule
+def test_bigger_brain_shapes_and_init(evo, monkeypatch):
+    monkeypatch.setattr(evo, "HIDDEN", (64, 32))
+    assert evo.genome_size() == 12 * 64 + 64 + 64 * 32 + 32 + 32 + 1
+    G = evo.random_brains(np.random.default_rng(0), 5)
+    assert G.shape == (5, evo.genome_size())
+    X = np.random.default_rng(1).normal(0, 1, (50, 12)).astype(np.float32)
+    assert evo.think(G, X).shape == (5, 50)
+    assert evo.config()["hidden"] == "64,32"
+
+
+def test_reg_prefers_small_weights(evo):
+    G = np.ones((2, evo.genome_size()), np.float32); G[1] *= 3
+    c = evo.complexity(G)
+    assert np.isclose(c[0], 1) and np.isclose(c[1], 9)
+
+
+def test_exam_reports_months_and_month_rule(evo):
+    import argparse
+    a = argparse.Namespace(coins=["AAAUSDT", "BBBUSDT"])
+    np.save(f"{evo.BRAINS}/m.npy", np.random.default_rng(3).normal(0, 0.5, evo.genome_size()).astype(np.float32)) \
+        if os.makedirs(evo.BRAINS, exist_ok=True) is None else None
+    evo.cmd_test(a, f"{evo.BRAINS}/m.npy", quiet=True)
+    m = a._exam["months"]
+    assert 5 <= len(m) <= 7 and all(isinstance(v, float) for v in m.values())
+    if sum(v > 0 for v in m.values()) <= len(m) / 2:
+        assert not a._exam["passed"]
+
+
+def test_tournament_group_carries_brain_size(tmp_path, monkeypatch):
+    import json, evo as m
+    monkeypatch.setattr(m, "CODE", str(tmp_path))
+    (tmp_path / "brains").mkdir()
+    for name, h in (("candidate_a", None), ("candidate_b", "64,32")):
+        np.save(tmp_path / "brains" / f"{name}.npy", np.zeros(3))
+        meta = {"interval": "4h"} | ({"hidden": h} if h else {})
+        (tmp_path / "brains" / f"{name}.json").write_text(json.dumps(meta))
+    g = m.tour_groups(m.tour_brains())
+    assert sorted(g) == ["4h_v1_l_0.001", "4h_v1_l_0.001_h64x32"]
