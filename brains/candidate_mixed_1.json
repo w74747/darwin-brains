@@ -1,0 +1,97 @@
+{
+ "date": "2026-12-08 05:51",
+ "interval": "4h",
+ "fee": 0.001,
+ "short": false,
+ "short_dz": 0.5,
+ "features": "v2",
+ "min_return": 0.0,
+ "rent": 2.0,
+ "market": "spot",
+ "attempt": 1,
+ "run": 1,
+ "retrained_on_all_data": false,
+ "seeded_from": "",
+ "exam_contaminated": false,
+ "exam": {
+  "avg": 1008.8208215871659,
+  "hold": 770.6425785730903,
+  "wins": 7,
+  "coins": 12,
+  "avg_trades": 10.666666666666666,
+  "passed": true,
+  "monthly": 0.0014647626202073383,
+  "style": {
+   "interval": "4h",
+   "fee": 0.001,
+   "short": false,
+   "short_dz": 0.5,
+   "features": "v2",
+   "min_return": 0.0,
+   "rent": 2.0,
+   "market": "spot"
+  },
+  "per_coin": {
+   "BTCUSDT": [
+    994.22,
+    751.27,
+    4
+   ],
+   "ETHUSDT": [
+    1013.91,
+    858.9,
+    4
+   ],
+   "BNBUSDT": [
+    1000.0,
+    746.28,
+    0
+   ],
+   "SOLUSDT": [
+    995.25,
+    891.22,
+    8
+   ],
+   "XRPUSDT": [
+    1079.11,
+    683.77,
+    12
+   ],
+   "ADAUSDT": [
+    920.81,
+    787.32,
+    38
+   ],
+   "DOGEUSDT": [
+    1049.11,
+    565.41,
+    12
+   ],
+   "LTCUSDT": [
+    1032.39,
+    824.36,
+    4
+   ],
+   "LINKUSDT": [
+    1005.52,
+    944.39,
+    2
+   ],
+   "AVAXUSDT": [
+    1011.7,
+    835.63,
+    20
+   ],
+   "DOTUSDT": [
+    1003.83,
+    544.89,
+    24
+   ],
+   "TRXUSDT": [
+    1000.0,
+    814.26,
+    0
+   ]
+  }
+ }
+}

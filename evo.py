@@ -39,6 +39,15 @@ BAR_MIN = {"1m": 1, "3m": 3, "5m": 5, "15m": 15, "30m": 30, "1h": 60, "2h": 120,
 BAR_MS = BAR_MIN * 60_000
 BARS_PER_DAY = 1440 // BAR_MIN
 BAR_VOL = 0.01 * math.sqrt(BAR_MIN / 60)                  # typical move of one candle (1% per hour)
+_MINUTES = {"1m": 1, "3m": 3, "5m": 5, "15m": 15, "30m": 30, "1h": 60, "2h": 120, "4h": 240}
+
+
+def use_interval(iv):
+    """switch every candle-size setting (MIXED evolution handles several candle sizes in one run)"""
+    global INTERVAL, BAR_MIN, BAR_MS, BARS_PER_DAY, BAR_VOL
+    INTERVAL, BAR_MIN = iv, _MINUTES[iv]
+    BAR_MS, BARS_PER_DAY = BAR_MIN * 60_000, 1440 // BAR_MIN
+    BAR_VOL = 0.01 * math.sqrt(BAR_MIN / 60)
 
 COINS = ["BTCUSDT", "ETHUSDT", "BNBUSDT", "SOLUSDT", "XRPUSDT", "ADAUSDT",
          "DOGEUSDT", "LTCUSDT", "LINKUSDT", "AVAXUSDT", "DOTUSDT", "TRXUSDT"]
@@ -57,12 +66,38 @@ SHORT = os.environ.get("SHORT") == "1"                  # 1 = may also bet on a 
 SHORT_DZ = float(os.environ.get("SHORT_DZ", "0.5"))     # |output| below this = cash (only with SHORT)
 FEATURES = os.environ.get("FEATURES", "v1")             # v2 = + long trend, BTC market trend (16 inputs)
 WARMUP = 420 if FEATURES == "v2" else 100               # candles needed before the first decision
+# MIXED=1: the trading style is in the genes, evolution finds where the profit is.
+# Two extra genes: candle size (one of MIX_INTERVALS) and market (spot long-only 0.1% fee, or futures
+# long/short FUT_FEE). Children inherit the style; it mutates now and then; losing styles die out.
+MIXED = os.environ.get("MIXED") == "1"
+MIX_INTERVALS = os.environ.get("MIX_INTERVALS", "15m,1h,4h").split(",")
+FUT_FEE = float(os.environ.get("FUT_FEE", "0.0005"))
+RISK = float(os.environ.get("RISK", "1"))               # score = mean - RISK * std of daily return across coins
 
 
 def config():
     """settings a brain was born with: it must trade with the same ones"""
     return dict(interval=INTERVAL, fee=FEE, short=SHORT, short_dz=SHORT_DZ, features=FEATURES,
                 min_return=MIN_RETURN, rent=RENT)
+
+
+def styles():
+    """every (candle size, market) a MIXED brain can be born with"""
+    return [(iv, m) for iv in MIX_INTERVALS for m in ("spot", "futures")]
+
+
+def style_of(G):
+    """(P, n+2) genomes -> index into styles() for every brain (last two genes)"""
+    k = len(MIX_INTERVALS)
+    iv = np.clip(np.floor((G[:, -2] + 1.5) / 3 * k), 0, k - 1).astype(int)
+    return iv * 2 + (G[:, -1] > 0).astype(int)
+
+
+def style_config(i):
+    iv, m = styles()[i]
+    return dict(interval=iv, fee=FUT_FEE if m == "futures" else FEE, short=m == "futures", short_dz=SHORT_DZ,
+                features=FEATURES, min_return=MIN_RETURN, rent=RENT, market=m)
+
 
 
 # ---------------------------------------------------------------- telegram
@@ -211,6 +246,14 @@ def fetch_bulk(symbol, start_ms):
 
 
 def cmd_download(a):
+    if MIXED and not getattr(a, "_one", False):         # every candle size the genes can choose
+        keep = INTERVAL
+        for iv in MIX_INTERVALS:
+            use_interval(iv); a._one = True
+            cmd_download(a)
+        a._one = False
+        use_interval(keep)
+        return
     os.makedirs(DATA, exist_ok=True)
     for s in a.coins:
         path = data_path(s)
@@ -282,7 +325,7 @@ def shapes():
 
 
 def genome_size():
-    return sum(i * o + o for i, o in shapes())
+    return sum(i * o + o for i, o in shapes()) + (2 if MIXED else 0)    # MIXED: + candle-size gene + market gene
 
 
 def unpack(G):
@@ -295,7 +338,7 @@ def unpack(G):
     return out
 
 
-def think(G, X):
+def think(G, X, short=None):
     """returns positions (P, T): 1 = holding the coin, 0 = in cash, -1 = short (only with SHORT=1)"""
     h = X[None]                                         # (1,T,F)
     layers = unpack(G)
@@ -304,23 +347,37 @@ def think(G, X):
         h += b[:, None]
         if j < len(layers) - 1:
             np.tanh(h, out=h)
-    return decide(h[..., 0])
+    return decide(h[..., 0], SHORT if short is None else short)
 
 
-def decide(out):
+def decide(out, short=None):
     """network output -> position. Long-only: > 0 = hold. SHORT: > dz long, < -dz short, else cash"""
-    if SHORT:
+    if SHORT if short is None else short:
         return ((out > SHORT_DZ).astype(np.float32) - (out < -SHORT_DZ).astype(np.float32))
     return (out > 0).astype(np.float32)
 
 
-def pnl_bars(pos, nxt):
+def pnl_bars(pos, nxt, fee=None):
     """log-growth contribution of every bar, fees included. (P,T)"""
     chg = np.abs(np.diff(pos, axis=1, prepend=0))
-    return np.log1p(pos * nxt) + chg * np.log1p(-FEE)
+    return np.log1p(pos * nxt) + chg * np.log1p(-(FEE if fee is None else fee))
 
 
 # ---------------------------------------------------------------- evolution
+def prep_mixed(coins, final=False):
+    """MIXED: training sets for every style {style index: sets}; spot and futures share the candles"""
+    out, keep = {}, INTERVAL
+    for iv in MIX_INTERVALS:
+        use_interval(iv)
+        base = prep_train(coins, final)
+        for i, (siv, m) in enumerate(styles()):
+            if siv == iv:
+                c = style_config(i)
+                out[i] = [dict(d, fee=c["fee"], short=c["short"], bpd=BARS_PER_DAY) for d in base]
+    use_interval(keep)
+    return out
+
+
 def _btc(start, end):
     """BTC candles for the market-trend inputs (FEATURES=v2 only)"""
     if FEATURES == "v2" and os.path.exists(data_path("BTCUSDT")):
@@ -351,13 +408,13 @@ def _coin_score(d, G, key):
     # brains are evaluated in small batches so memory stays low
     ps, trades = [], []
     for i in range(0, len(G), 25):
-        pos = think(G[i:i + 25], d["X"])
-        ps.append(pnl_bars(pos, d["nxt"])[:, d[key]])
+        pos = think(G[i:i + 25], d["X"], d.get("short"))
+        ps.append(pnl_bars(pos, d["nxt"], d.get("fee"))[:, d[key]])
         trades.append(np.abs(np.diff(pos, axis=1, prepend=0))[:, d[key]].sum(1))
     p = np.concatenate(ps)
     eq = np.cumsum(p, 1)
     dd = 1 - np.exp((eq - np.maximum.accumulate(np.maximum(eq, 0), 1)).min(1))
-    days = p.shape[1] / BARS_PER_DAY
+    days = p.shape[1] / d.get("bpd", BARS_PER_DAY)
     return p.sum(1) / days, dd, np.concatenate(trades) / days
 
 
@@ -393,7 +450,9 @@ def _coin_score_torch(d, G, key):
     T = X.shape[0]
     chunk = max(1, int(3e8 // (T * HIDDEN[0])))          # brains per batch, sized to fit GPU memory
     Gt = torch.as_tensor(G, device=dev)
-    fee = math.log1p(-FEE)
+    fee = math.log1p(-d.get("fee", FEE))
+    short = d.get("short", SHORT)
+    bpd = d.get("bpd", BARS_PER_DAY)
     pers, dds, acts = [], [], []
     with torch.no_grad():
         for i in range(0, len(G), chunk):
@@ -404,14 +463,14 @@ def _coin_score_torch(d, G, key):
                 if j < len(layers) - 1:
                     h = torch.tanh(h)
             o = h[..., 0]
-            pos = ((o > SHORT_DZ).float() - (o < -SHORT_DZ).float()) if SHORT else (o > 0).float()
+            pos = ((o > SHORT_DZ).float() - (o < -SHORT_DZ).float()) if short else (o > 0).float()
             chg = torch.abs(torch.diff(pos, dim=1, prepend=torch.zeros_like(pos[:, :1])))
             p = (torch.log1p(pos * nxt) + chg * fee)[:, m].double()
             eq = torch.cumsum(p, 1)
             peak = torch.cummax(torch.clamp(eq, min=0), 1).values
             dds.append((1 - torch.exp((eq - peak).min(1).values)).cpu().numpy())
-            pers.append((p.sum(1) / (p.shape[1] / BARS_PER_DAY)).cpu().numpy())
-            acts.append((chg[:, m].sum(1) / (p.shape[1] / BARS_PER_DAY)).cpu().numpy())
+            pers.append((p.sum(1) / (p.shape[1] / bpd)).cpu().numpy())
+            acts.append((chg[:, m].sum(1) / (p.shape[1] / bpd)).cpu().numpy())
     return np.concatenate(pers), np.concatenate(dds), np.concatenate(acts)
 
 
@@ -447,8 +506,19 @@ LAST_ACTIVITY = None                                    # trades per day per bra
 
 
 def score(G, sets, key):
-    """per coin: daily mean log-return and max drawdown -> robust score: mean - std across coins"""
+    """per coin: daily mean log-return and max drawdown -> robust score: mean - RISK * std across coins.
+    MIXED: sets is {style index: sets}, every brain is scored with the style in its genes."""
     global LAST_ACTIVITY
+    if isinstance(sets, dict):
+        st = style_of(G)
+        fit, per, dd, act = np.zeros(len(G)), None, np.zeros(len(G)), np.zeros(len(G))
+        for i in np.unique(st):
+            idx = np.where(st == i)[0]
+            f, p, d = score(G[idx], sets[int(i)], key)
+            per = np.zeros((len(G), p.shape[1])) if per is None else per
+            fit[idx], per[idx], dd[idx], act[idx] = f, p, d, LAST_ACTIVITY
+        LAST_ACTIVITY = act
+        return fit, per, dd
     if torch_backend():
         res = [_coin_score_torch(d, G, key) for d in sets]
     elif _POOL is not None and sets is _SETS:
@@ -458,7 +528,7 @@ def score(G, sets, key):
     per = np.stack([r[0] for r in res], 1)               # (P, coins)
     dds = np.stack([r[1] for r in res], 1)
     LAST_ACTIVITY = np.stack([r[2] for r in res], 1).mean(1)
-    return per.mean(1) - per.std(1), per, dds.max(1)
+    return per.mean(1) - RISK * per.std(1), per, dds.max(1)
 
 
 # ---------------------------------------------------------------- survival
@@ -470,7 +540,9 @@ MAX_DD = 0.35
 
 def rent_per_day(sets):
     """the compute bill spread over the training days: a brain must earn this on top of fees to live"""
-    days = np.mean([d["tr"].sum() / BARS_PER_DAY for d in sets])
+    if isinstance(sets, dict):
+        sets = next(iter(sets.values()))
+    days = np.mean([d["tr"].sum() / d.get("bpd", BARS_PER_DAY) for d in sets])
     rent = math.log1p(RENT / 1000) / days if RENT > 0 else 0.0
     return max(rent, math.log1p(MIN_RETURN) / 365)       # MIN_RETURN: a brain must earn this much a year to live
 
@@ -531,6 +603,9 @@ def evolve_run(sets, run, gens, pop, patience, rng, log, ckpt=None):
         G = G.astype(np.float32)
     else:
         G = rng.normal(0, 0.5, (pop, n)).astype(np.float32)
+    if MIXED and (seeds is None or seeds.shape[1] != n):  # every style gets an equal start
+        G[:, -2] = rng.uniform(-1.5, 1.5, pop)
+        G[:, -1] = rng.uniform(-1, 1, pop)
     sigma, lesson, lr = 0.1, np.zeros(n, np.float32), 0.5
     best = dict(val=-np.inf, g=None, gen=0)
     return _evolve_loop(sets, run, gens, pop, patience, rng, log, ckpt, n, rent, G, sigma, lesson, lr, best,
@@ -571,6 +646,11 @@ def _evolve_loop(sets, run, gens, pop, patience, rng, log, ckpt, n, rent, G, sig
                           f"أفضل أداء على الشهور المحجوزة: {best['val']*100:+.3f}% يوميًا")
         if gen % 250 == 0:
             tg(STATUS["text"])
+        if MIXED and (gen % 25 == 0 or gen == 1):
+            cnt = np.bincount(style_of(G[alive] if n_alive else G), minlength=len(styles()))
+            mix = " ".join(f"{iv}-{m[0]}:{c}" for (iv, m), c in zip(styles(), cnt) if c)
+            print(f"run {run} gen {gen:4d}  styles {'alive' if n_alive else 'all'}: {mix}", flush=True)
+            STATUS["text"] += f"\nالأساليب: {mix}"
         if gen % 25 == 0 or gen == 1:
             print(f"run {run} gen {gen:4d}  alive {n_alive:3d}  died {n_dead:3d} (total {total_dead})  "
                   f"best train {fit[0]*100:+.3f}%/day  best held-out {best['val']*100:+.3f}% (gen {best['gen']})  "
@@ -608,6 +688,8 @@ def _evolve_loop(sets, run, gens, pop, patience, rng, log, ckpt, n, rent, G, sig
             child = np.where(rng.random(n) < 0.5, a, b)
             child = child + lr * lesson * rng.random()   # move away from the mistakes
             child = child + rng.normal(0, sigma, n).astype(np.float32) * (rng.random(n) < 0.2)
+            if MIXED and rng.random() < 0.05:            # now and then a child tries another style
+                child[-2], child[-1] = rng.uniform(-1.5, 1.5), rng.uniform(-1, 1)
             kids.append(child)
         G = np.concatenate([keep, np.array(kids, np.float32)]).astype(np.float32)
         if gen % 50 == 0:
@@ -622,15 +704,17 @@ def cmd_evolve(a):
     os.makedirs(BRAINS, exist_ok=True); os.makedirs(f"{REPORTS}/evo", exist_ok=True)
     global MAX_DD
     MAX_DD = a.max_dd
-    sets = prep_train(a.coins, a.final)
+    sets = prep_mixed(a.coins, a.final) if MIXED else prep_train(a.coins, a.final)
     if a.final:
         print("FINAL mode: evolving on ALL data 2020 -> today (no final exam possible). Saved as brains/final.npy")
-    print(f"Evolution: {a.runs} runs x {a.pop} brains, {INTERVAL} candles, fee {FEE:.3%}/side, "
+    print(f"Evolution: {a.runs} runs x {a.pop} brains, "
+          + (f"MIXED styles {styles()} (futures fee {FUT_FEE:.3%})" if MIXED else f"{INTERVAL} candles, fee {FEE:.3%}/side")
+          + ", "
           f"survival rule: earn less than rent ${RENT:g} or drawdown >{MAX_DD:.0%} = death, "
-          f"{len(sets)} coins, genome {genome_size()} weights", flush=True)
+          f"{len(next(iter(sets.values())) if MIXED else sets)} coins, genome {genome_size()} weights", flush=True)
     rng = np.random.default_rng(a.seed)
     winners = []
-    start_pool(sets)
+    start_pool(next(iter(sets.values())) if MIXED else sets)
     new_log = not getattr(a, "ckpt_tag", None) or not os.path.exists(f"{REPORTS}/evo/log.csv")
     with open(f"{REPORTS}/evo/log.csv", "w" if new_log else "a") as log:
         if new_log:
@@ -651,6 +735,18 @@ def cmd_evolve(a):
 # ---------------------------------------------------------------- test (last months)
 def cmd_test(a, brain=None, quiet=False):
     g = np.load(brain or f"{BRAINS}/best.npy")[None]
+    if MIXED and g.shape[1] == genome_size():          # the brain trades with the style in its genes
+        cfg = style_config(int(style_of(g)[0]))
+        keep = INTERVAL
+        use_interval(cfg["interval"])
+        try:
+            return _exam(a, g, quiet, cfg)
+        finally:
+            use_interval(keep)
+    return _exam(a, g, quiet, config())
+
+
+def _exam(a, g, quiet, cfg):
     os.makedirs(REPORTS, exist_ok=True)
     lines, finals, holds, per_coin = [], [], [], {}
     btc = _btc(TEST_START, TEST_END)
@@ -660,8 +756,8 @@ def cmd_test(a, brain=None, quiet=False):
         df = load(s, TEST_START, TEST_END)
         X, nxt, ok = features(df, btc)
         ok &= df.t.to_numpy() >= ms(TEST_START)
-        pos = think(g, X)
-        p = pnl_bars(pos, np.nan_to_num(nxt))[0][ok]
+        pos = think(g, X, cfg["short"])
+        p = pnl_bars(pos, np.nan_to_num(nxt), cfg["fee"])[0][ok]
         eq = 1000 * np.exp(p.sum())
         c = df.c.to_numpy()[ok]
         hold = 1000 * c[-1] / c[0]
@@ -680,6 +776,9 @@ def cmd_test(a, brain=None, quiet=False):
     lines.append(f"profitable on {wins}/{len(finals)} coins, needs average > ${need:,.2f} (rent ${RENT:g}"
                  f"{f', yearly hurdle {MIN_RETURN:.0%}' if MIN_RETURN else ''})"
                  f"  ->  {'PASSED' if passed else 'FAILED (this brain dies)'}")
+    monthly = (np.mean(finals) / 1000) ** (1 / TEST_MONTHS) - 1
+    lines.append(f"style {cfg['interval']} {'futures long/short' if cfg['short'] else 'spot long-only'}, "
+                 f"fee {cfg['fee']:.3%}  ->  about {monthly:+.2%} a month")
     out = "\n".join(lines)
     print(out)
     if not quiet:
@@ -688,7 +787,7 @@ def cmd_test(a, brain=None, quiet=False):
            + f"\nربح في {wins} من {len(finals)} عملة" + (f" · الإيجار المطلوب: {RENT:g}$" if RENT else ""))
     open(f"{REPORTS}/test_last_{TEST_MONTHS}m.txt", "w").write(out + "\n")
     a._exam = dict(avg=float(np.mean(finals)), hold=float(np.mean(holds)), wins=int(wins), coins=len(finals),
-                   avg_trades=float(avg_trades), passed=bool(passed),
+                   avg_trades=float(avg_trades), passed=bool(passed), monthly=float(monthly), style=cfg,
                    per_coin=per_coin)                   # coin: [bot $, hold $, trades]
     return passed
 
@@ -699,7 +798,7 @@ EXAMS = os.path.join(CODE, "ledger", f"exams{'_' + os.environ['EXP'] if os.envir
 def log_exam(ex, attempt, run):
     os.makedirs(os.path.dirname(EXAMS), exist_ok=True)
     new = not os.path.exists(EXAMS)
-    c = config()
+    c = ex.get("style") or config()
     with open(EXAMS, "a") as f:
         if new:
             f.write("date,interval,fee,short,features,min_return,attempt,run,avg,hold,wins,coins,avg_trades,passed\n")
@@ -1032,10 +1131,12 @@ def cmd_pod(a):
     if spent >= budget:
         tg(f"🛑 ميزانية الشهر خلصت: صرفنا {spent:.2f}$ من {budget:.2f}$. ما بدأت تطوّر جديد.")
         print("budget exhausted"); return
-    lever = " · ".join(x for x in (f"تجربة {EXP}" if EXP else "", "Short" if SHORT else "",
+    lever = " · ".join(x for x in (f"تجربة {EXP}" if EXP else "",
+                                    f"أساليب مختلطة {','.join(MIX_INTERVALS)} سبوت/عقود" if MIXED else "",
+                                    "Short" if SHORT else "",
                                     "معلومات v2" if FEATURES == "v2" else "",
                                     f"شرط ربح {MIN_RETURN:.0%} سنوياً" if MIN_RETURN else "") if x)
-    tg(f"🚀 بدأ التطوّر على كرت الشاشة · شموع {INTERVAL}" + (f" · {lever}" if lever else "")
+    tg(f"🚀 بدأ التطوّر على كرت الشاشة" + ("" if MIXED else f" · شموع {INTERVAL}") + (f" · {lever}" if lever else "")
        + f" · الصرف هذا الشهر {spent:.2f}$ من {budget:.2f}$")
     cmd_download(a)
     if os.environ.get("COLLECT") == "1":
@@ -1150,14 +1251,17 @@ def pod_collect(a, t0, deadline, price, budget, spent):
                 n += 1; found += 1
                 np.save(f"{CODE}/brains/{pre}{n}.npy", np.load(f"{BRAINS}/run{r}.npy"))
                 ex = a._exam
-                json.dump(dict(date=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"), **config(),
+                json.dump(dict(date=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"), **(a._exam.get("style") or config()),
                                attempt=attempt, run=r, retrained_on_all_data=False,
                                seeded_from=os.environ.get("SEED_BRAINS", ""), exam_contaminated=seeds_saw_exam(),
                                exam=ex),
                           open(f"{CODE}/brains/{pre}{n}.json", "w"), indent=1)
                 for ext in ("npy", "json"):
                     shutil.copy(f"{CODE}/brains/{pre}{n}.{ext}", keep_dir)
-                tg(f"✅ عقل ناجح {pre}{n}: 1,000$ ← {ex['avg']:,.2f}$ (الاحتفاظ {ex['hold']:,.2f}$) · ربح في {ex['wins']} من {ex['coins']}")
+                sty = ex.get("style") or config()
+                tg(f"✅ عقل ناجح {pre}{n}: 1,000$ ← {ex['avg']:,.2f}$ (الاحتفاظ {ex['hold']:,.2f}$) · ربح في {ex['wins']} من {ex['coins']}"
+                   f"\nالأسلوب: شموع {sty['interval']} · {'عقود شراء/بيع' if sty['short'] else 'سبوت شراء فقط'}"
+                   f" · تقريباً {ex.get('monthly', 0):+.2%} شهرياً")
                 deliver_now(f"[pod] {pre}{n} passed the exam")
         ses.update(attempt=attempt, found=found, tested=tested, hours=hours_before + (time.time() - t0) / 3600)
         json.dump(ses, open(ses_path, "w"))
