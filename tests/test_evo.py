@@ -685,3 +685,20 @@ def test_mixed_survives_a_missing_candle_size(mixed):
     G[:, -2] = [-1.4, -1.4, -1.4, 1.4, 1.4, 1.4]
     fit, per, dd = m.score(G, sets, "tr")
     assert (fit[3:] == -1).all() and (dd[3:] == 1).all() and np.isfinite(fit[:3]).all()
+
+
+def test_progress_masks_secrets_and_stays_off_outside_pods(tmp_path, monkeypatch):
+    import evo
+    assert "abc123" not in evo._mask("https://x-access-token:abc123@github.com/x token=abc123 api_key=abc123")
+    monkeypatch.delenv("RUNPOD_POD_ID", raising=False)
+    monkeypatch.setattr(evo, "CODE", str(tmp_path))
+    evo.progress("note", log=str(tmp_path / "none.log"))
+    assert not (tmp_path / "ledger").exists()                     # off the pod nothing is written or pushed
+    log = tmp_path / "pod.log"
+    log.write_text("gen 10 key=SECRETVALUE\n")
+    calls = []
+    monkeypatch.setenv("RUNPOD_POD_ID", "x")
+    monkeypatch.setattr(evo, "deliver_now", lambda m: calls.append(m))
+    evo.progress("attempt 1 done", log=str(log))
+    out = next((tmp_path / "ledger").glob("progress*.txt")).read_text()
+    assert "attempt 1 done" in out and "SECRETVALUE" not in out and calls

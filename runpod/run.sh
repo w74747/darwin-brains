@@ -40,7 +40,9 @@ if [ -d repo/.git ]; then git -C repo remote set-url origin "$REPO"; git -C repo
 cd repo
 pip install -q numpy pandas
 
-python -u evo.py pod ${EVO_ARGS:-} 2>&1 | tee /workspace/pod.log
+# a second start on the same pod = the container restarted (memory, host): keep the old log and say so
+[ -f /workspace/pod.log ] && echo "=== container restarted $(date -u '+%F %H:%M') UTC ===" >> /workspace/pod.log
+python -u evo.py pod ${EVO_ARGS:-} 2>&1 | tee -a /workspace/pod.log
 RC=${PIPESTATUS[0]}
 TAG="${EXP:+_$EXP}"
 if [ "$RC" != "0" ]; then

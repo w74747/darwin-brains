@@ -13,7 +13,7 @@ Brain Lab: evolve neural-network trading brains (no monkey test).
 Requires: numpy, pandas   (pip install numpy pandas). Optional: torch (GPU evolution, used automatically)
 Simulation only. Not financial advice.
 """
-import argparse, subprocess, io, json, math, os, sys, threading, time, urllib.parse, urllib.request, zipfile
+import argparse, re, subprocess, io, json, math, os, sys, threading, time, urllib.parse, urllib.request, zipfile
 
 # one math thread per process: many threads fighting over tiny matrices made Railway ~30x slower.
 # Speed comes from evaluating coins in parallel processes instead (see score()).
@@ -1531,6 +1531,7 @@ def cmd_pod(a):
     tg(f"🚀 بدأ التطوّر على كرت الشاشة" + ("" if MIXED else f" · شموع {INTERVAL}") + (f" · {lever}" if lever else "")
        + f" · الصرف هذا الشهر {spent:.2f}$ من {budget:.2f}$")
     cmd_download(a)
+    progress("data downloaded")
     if os.environ.get("COLLECT") == "1":
         return pod_collect(a, t0, deadline, price, budget, spent)
     result, passed, took = "failed", False, 0.0
@@ -1588,6 +1589,31 @@ def deliver_now(msg):
     if os.environ.get("RUNPOD_POD_ID") and os.path.exists(script):
         r = subprocess.run(["bash", script, msg], cwd=CODE)
         print(f"deliver: {'ok' if r.returncode == 0 else 'FAILED'} ({msg})", flush=True)
+
+
+def _mask(text):
+    """hide anything that looks like a secret before a log line leaves the pod"""
+    text = re.sub(r"x-access-token:[^@\s]*@", "x-access-token:***@", text)
+    return re.sub(r"(?i)(api_key|token|key)=[^&\s]+", r"\1=***", text)
+
+
+def progress(note, log="/workspace/pod.log", lines=60):
+    """on a pod: push a short progress file (+ every exam so far) to GitHub, so a pod that dies silently
+    still shows how far it got (2026-12-08: two forex pods vanished without any commit)"""
+    if not os.environ.get("RUNPOD_POD_ID"):
+        return
+    tail = ""
+    try:
+        with open(log, errors="replace") as f:
+            tail = "".join(f.readlines()[-lines:])
+    except OSError:
+        pass
+    os.makedirs(f"{CODE}/ledger", exist_ok=True)
+    with open(f"{CODE}/ledger/progress{'_' + EXP if EXP else ''}.txt", "w") as f:
+        f.write(f"{datetime.now(timezone.utc):%Y-%m-%d %H:%M} UTC · {note}\n"
+                f"hours since start: {(time.time() - float(os.environ.get('POD_START', time.time()))) / 3600:.2f}\n\n"
+                + _mask(tail))
+    deliver_now(f"[pod] progress{' ' + EXP if EXP else ''}: {note}")
 
 
 def _session(mode):
@@ -1660,6 +1686,7 @@ def pod_collect(a, t0, deadline, price, budget, spent):
                                 ex["coins"], ex["hold"]))
         ses.update(attempt=attempt, found=found, tested=tested, hours=hours_before + (time.time() - t0) / 3600)
         json.dump(ses, open(ses_path, "w"))
+        progress(f"attempt {attempt} done ({took / 60:.0f} min), passed {found}/{tested}")
     hours = hours_before + (time.time() - t0) / 3600
     cost = hours * price
     os.makedirs(os.path.dirname(LEDGER), exist_ok=True)
