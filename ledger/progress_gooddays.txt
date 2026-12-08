@@ -1,3 +1,40 @@
-2026-12-08 22:08 UTC · pod started, downloading data
-hours since start: 0.00
+2026-12-08 22:12 UTC · data downloaded
+hours since start: 0.07
 
+deliver: ok ([pod] progress gooddays: pod started, downloading data)
+downloading BTCUSDT 1h ... 60783 candles
+downloading ETHUSDT 1h ... 60783 candles
+downloading BNBUSDT 1h ... 60783 candles
+downloading SOLUSDT 1h ... 55437 candles
+downloading XRPUSDT 1h ... 60783 candles
+downloading ADAUSDT 1h ... 60783 candles
+downloading DOGEUSDT 1h ... 60783 candles
+downloading LTCUSDT 1h ... 60783 candles
+downloading LINKUSDT 1h ... 60783 candles
+downloading AVAXUSDT 1h ... 54429 candles
+downloading DOTUSDT 1h ... 55252 candles
+downloading TRXUSDT 1h ... 60783 candles
+downloading BTCUSDT 2h ... 30398 candles
+downloading ETHUSDT 2h ... 30398 candles
+downloading BNBUSDT 2h ... 30398 candles
+downloading SOLUSDT 2h ... 27723 candles
+downloading XRPUSDT 2h ... 30398 candles
+downloading ADAUSDT 2h ... 30398 candles
+downloading DOGEUSDT 2h ... 30398 candles
+downloading LTCUSDT 2h ... 30398 candles
+downloading LINKUSDT 2h ... 30398 candles
+downloading AVAXUSDT 2h ... 27219 candles
+downloading DOTUSDT 2h ... 27631 candles
+downloading TRXUSDT 2h ... 30398 candles
+downloading BTCUSDT 4h ... 15202 candles
+downloading ETHUSDT 4h ... 15202 candles
+downloading BNBUSDT 4h ... 15202 candles
+downloading SOLUSDT 4h ... 13864 candles
+downloading XRPUSDT 4h ... 15202 candles
+downloading ADAUSDT 4h ... 15202 candles
+downloading DOGEUSDT 4h ... 15202 candles
+downloading LTCUSDT 4h ... 15202 candles
+downloading LINKUSDT 4h ... 15202 candles
+downloading AVAXUSDT 4h ... 13612 candles
+downloading DOTUSDT 4h ... 13818 candles
+downloading TRXUSDT 4h ... 15202 candles
