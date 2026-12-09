@@ -1,3 +1,22 @@
-2026-12-09 03:42 UTC · pod started, downloading data
+2026-12-09 03:42 UTC · data downloaded
 hours since start: 0.00
 
+deliver: ok ([pod] progress fx: pod started, downloading data)
+downloading EURUSD 1h ... using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call
+downloading USDJPY 1h ... using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call
+downloading GBPUSD 1h ... using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call
+downloading EURJPY 1h ... using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call
+downloading GBPJPY 1h ... using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call
+downloading XAUUSD 1h ... using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call
+downloading EURUSD 2h ... using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call
+downloading USDJPY 2h ... using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call
+downloading GBPUSD 2h ... using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call
+downloading EURJPY 2h ... using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call
+downloading GBPJPY 2h ... using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call
+downloading XAUUSD 2h ... using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call
+downloading EURUSD 4h ... using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call
+downloading USDJPY 4h ... using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call
+downloading GBPUSD 4h ... using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call
+downloading EURJPY 4h ... using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call
+downloading GBPJPY 4h ... using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call
+downloading XAUUSD 4h ... using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call
