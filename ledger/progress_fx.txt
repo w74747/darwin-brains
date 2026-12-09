@@ -1,63 +1,63 @@
-2026-12-09 04:05 UTC · attempt 25 done (1 min), passed 0/75
-hours since start: 0.38
+2026-12-09 04:06 UTC · attempt 26 done (1 min), passed 0/78
+hours since start: 0.39
 
-run 3 gen  250  styles alive: 4h-f:98
-run 3 gen  250  alive  98  died   2 (total 589)  best train +0.024%/day  best held-out +0.030% (gen 15)  [0.0s/gen]
-run 3 gen  275  styles alive: 1h-s:2 2h-f:1 4h-s:4 4h-f:88
-run 3 gen  275  alive  95  died   5 (total 651)  best train +0.024%/day  best held-out +0.030% (gen 15)  [0.0s/gen]
-run 3 gen  300  styles alive: 1h-s:1 1h-f:1 2h-f:1 4h-s:2 4h-f:79
-run 3 gen  300  alive  84  died  16 (total 899)  best train +0.024%/day  best held-out +0.030% (gen 15)  [0.0s/gen]
-run 3 gen  325  styles alive: 2h-s:1 4h-s:4 4h-f:75
-run 3 gen  325  alive  80  died  20 (total 1384)  best train +0.024%/day  best held-out +0.030% (gen 15)  [0.0s/gen]
-run 3 gen  350  styles alive: 1h-s:1 2h-s:1 4h-s:3 4h-f:80
-run 3 gen  350  alive  85  died  15 (total 1891)  best train +0.024%/day  best held-out +0.030% (gen 15)  [0.0s/gen]
-run 3 gen  375  styles alive: 1h-s:1 4h-s:9 4h-f:68
-run 3 gen  375  alive  78  died  22 (total 2384)  best train +0.024%/day  best held-out +0.030% (gen 15)  [0.0s/gen]
-run 3 gen  400  styles alive: 1h-s:2 1h-f:1 2h-f:1 4h-s:6 4h-f:69
-run 3 gen  400  alive  79  died  21 (total 2894)  best train +0.024%/day  best held-out +0.030% (gen 15)  [0.0s/gen]
-run 3: no held-out improvement for 400 generations, stopping at gen 415
-run 3: 3207 brains died in total
+run 3 gen  250  styles alive: 1h-s:2 4h-s:1 4h-f:96
+run 3 gen  250  alive  99  died   1 (total 829)  best train +0.025%/day  best held-out +0.031% (gen 1)  [0.0s/gen]
+run 3 gen  275  styles alive: 4h-s:3 4h-f:96
+run 3 gen  275  alive  99  died   1 (total 859)  best train +0.026%/day  best held-out +0.031% (gen 1)  [0.0s/gen]
+run 3 gen  300  styles alive: 2h-s:2 4h-f:97
+run 3 gen  300  alive  99  died   1 (total 890)  best train +0.028%/day  best held-out +0.031% (gen 1)  [0.0s/gen]
+run 3 gen  325  styles alive: 1h-s:1 4h-f:97
+run 3 gen  325  alive  98  died   2 (total 923)  best train +0.030%/day  best held-out +0.031% (gen 1)  [0.0s/gen]
+run 3 gen  350  styles alive: 1h-s:2 4h-s:1 4h-f:95
+run 3 gen  350  alive  98  died   2 (total 967)  best train +0.031%/day  best held-out +0.031% (gen 1)  [0.0s/gen]
+run 3 gen  375  styles alive: 1h-s:1 4h-s:1 4h-f:97
+run 3 gen  375  alive  99  died   1 (total 1006)  best train +0.031%/day  best held-out +0.031% (gen 1)  [0.0s/gen]
+run 3 gen  400  styles alive: 2h-s:1 4h-f:98
+run 3 gen  400  alive  99  died   1 (total 1036)  best train +0.031%/day  best held-out +0.031% (gen 1)  [0.0s/gen]
+run 3: no held-out improvement for 400 generations, stopping at gen 401
+run 3: 1036 brains died in total
 
-best brain: run 1, gen 22, held-out +0.036%/day  ->  /workspace/state/brains/best.npy
-EURUSD    bot $    939.18   hold $    949.22   trades 32
-USDJPY    bot $  1,029.03   hold $  1,021.28   trades 6
-GBPUSD    bot $    970.23   hold $    974.27   trades 14
-EURJPY    bot $    972.39   hold $    969.44   trades 44
-GBPJPY    bot $    994.30   hold $    994.99   trades 32
-XAUUSD    bot $    833.66   hold $    845.02   trades 48
+best brain: run 3, gen 1, held-out +0.031%/day  ->  /workspace/state/brains/best.npy
+EURUSD    bot $    948.63   hold $    949.22   trades 0
+USDJPY    bot $  1,021.04   hold $  1,021.28   trades 8
+GBPUSD    bot $    974.15   hold $    974.27   trades 0
+EURJPY    bot $    969.68   hold $    969.44   trades 4
+GBPJPY    bot $    998.58   hold $    994.99   trades 8
+XAUUSD    bot $    855.56   hold $    845.02   trades 14
 
-average   bot $    956.46   hold $    959.04
-best brain on last 3 months (USDJPY): $1,000 -> $1,029.03
-months: 2026-09 -0.7%  2026-10 -1.1%  2026-11 -2.7%  ->  0/3 profitable (needs more than half)
-average trades per coin 29.3 (needs >= 6: an idle brain is not a skilled one)
+average   bot $    961.27   hold $    959.04
+best brain on last 3 months (USDJPY): $1,000 -> $1,021.04
+months: 2026-09 -0.6%  2026-10 -1.3%  2026-11 -2.2%  ->  0/3 profitable (needs more than half)
+average trades per coin 5.7 (needs >= 6: an idle brain is not a skilled one)
 profitable on 1/6 coins, needs average > $1,002.00 (rent $2)  ->  FAILED (this brain dies)
-style 4h long/short, spread per pair  ->  about -1.47% a month
-days: average -0.071%/day, best +0.62%, worst -0.88%, 0 of 65 days above +1.0%, 0 below -1.0%
-EURUSD    bot $    946.94   hold $    949.22   trades 31
-USDJPY    bot $  1,020.72   hold $  1,021.28   trades 2
-GBPUSD    bot $    969.43   hold $    974.27   trades 12
-EURJPY    bot $    959.29   hold $    969.44   trades 22
-GBPJPY    bot $    991.68   hold $    994.99   trades 12
-XAUUSD    bot $    855.16   hold $    845.02   trades 44
+style 4h long-only, spread per pair  ->  about -1.31% a month
+days: average -0.062%/day, best +0.64%, worst -0.88%, 0 of 65 days above +1.0%, 0 below -1.0%
+EURUSD    bot $    948.63   hold $    949.22   trades 0
+USDJPY    bot $  1,022.09   hold $  1,021.28   trades 0
+GBPUSD    bot $    974.15   hold $    974.27   trades 0
+EURJPY    bot $    969.60   hold $    969.44   trades 0
+GBPJPY    bot $    995.64   hold $    994.99   trades 0
+XAUUSD    bot $    837.89   hold $    845.02   trades 2
 
-average   bot $    957.20   hold $    959.04
-best brain on last 3 months (USDJPY): $1,000 -> $1,020.72
-months: 2026-09 -0.6%  2026-10 -1.5%  2026-11 -2.4%  ->  0/3 profitable (needs more than half)
-average trades per coin 20.5 (needs >= 6: an idle brain is not a skilled one)
+average   bot $    958.00   hold $    959.04
+best brain on last 3 months (USDJPY): $1,000 -> $1,022.09
+months: 2026-09 -0.6%  2026-10 -1.4%  2026-11 -2.3%  ->  0/3 profitable (needs more than half)
+average trades per coin 0.3 (needs >= 6: an idle brain is not a skilled one)
 profitable on 1/6 coins, needs average > $1,002.00 (rent $2)  ->  FAILED (this brain dies)
-style 4h long-only, spread per pair  ->  about -1.45% a month
-days: average -0.068%/day, best +1.06%, worst -0.74%, 1 of 65 days above +1.0%, 0 below -1.0%
-EURUSD    bot $    954.84   hold $    949.22   trades 8
-USDJPY    bot $  1,025.63   hold $  1,021.28   trades 6
-GBPUSD    bot $    976.79   hold $    974.27   trades 4
-EURJPY    bot $    965.52   hold $    969.44   trades 12
-GBPJPY    bot $    998.76   hold $    994.99   trades 6
-XAUUSD    bot $    843.63   hold $    845.02   trades 18
+style 4h long-only, spread per pair  ->  about -1.42% a month
+days: average -0.067%/day, best +1.06%, worst -0.88%, 1 of 65 days above +1.0%, 0 below -1.0%
+EURUSD    bot $    956.18   hold $    949.22   trades 38
+USDJPY    bot $  1,014.90   hold $  1,021.28   trades 28
+GBPUSD    bot $    969.81   hold $    974.27   trades 32
+EURJPY    bot $    956.18   hold $    969.44   trades 40
+GBPJPY    bot $    980.68   hold $    994.99   trades 42
+XAUUSD    bot $    894.78   hold $    845.02   trades 36
 
-average   bot $    960.86   hold $    959.04
-best brain on last 3 months (USDJPY): $1,000 -> $1,025.63
-months: 2026-09 -0.4%  2026-10 -1.1%  2026-11 -2.5%  ->  0/3 profitable (needs more than half)
-average trades per coin 9.0 (needs >= 6: an idle brain is not a skilled one)
+average   bot $    962.09   hold $    959.04
+best brain on last 3 months (USDJPY): $1,000 -> $1,014.90
+months: 2026-09 -0.6%  2026-10 -1.9%  2026-11 -1.4%  ->  0/3 profitable (needs more than half)
+average trades per coin 36.0 (needs >= 6: an idle brain is not a skilled one)
 profitable on 1/6 coins, needs average > $1,002.00 (rent $2)  ->  FAILED (this brain dies)
-style 4h long-only, spread per pair  ->  about -1.32% a month
-days: average -0.063%/day, best +0.67%, worst -0.88%, 0 of 65 days above +1.0%, 0 below -1.0%
+style 4h long-only, spread per pair  ->  about -1.28% a month
+days: average -0.059%/day, best +1.06%, worst -0.74%, 1 of 65 days above +1.0%, 0 below -1.0%
