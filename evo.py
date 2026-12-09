@@ -328,7 +328,10 @@ def cmd_download(a):
                 print(f"{len(df)} candles (from the 1h file)")
                 continue
             if s in FX_FEE:                             # forex: Dukascopy
-                bulk, new = None, fetch_fx(s, start)
+                holes = missing_months(old) if old is not None and BAR_MIN >= 60 else []
+                if holes:
+                    print(f"{s}: filling {len(holes)} missing months", flush=True)
+                bulk, new = None, fetch_fx(s, start, holes)
             else:
                 bulk = fetch_bulk(s, start) if (NOW.timestamp() * 1000 - start) > 40 * 86400_000 else None
                 if bulk is not None and len(bulk):
@@ -388,13 +391,25 @@ def _duka_get(url, deadline=None):
     return None                                         # gave up on this file; the caller counts it
 
 
-def fetch_fx(symbol, start_ms):
-    """candles of one forex pair from start_ms to now at INTERVAL (hour files for >= 1h, minute files below)"""
+def missing_months(df):
+    """months between TRAIN_START and last month that have no candle at all (holes left by failed downloads)"""
+    have = set(pd.to_datetime(df.t, unit="ms").dt.to_period("M"))
+    last = pd.Timestamp.now(tz="UTC").tz_localize(None).to_period("M") - 1
+    return [m for m in pd.period_range(pd.Timestamp(ms(TRAIN_START), unit="ms").to_period("M"), last, freq="M")
+            if m not in have]
+
+
+def fetch_fx(symbol, start_ms, holes=()):
+    """candles of one forex pair from start_ms to now at INTERVAL (hour files for >= 1h, minute files below);
+    holes: older months to fetch again (hour files only)"""
     from concurrent.futures import ThreadPoolExecutor
     point, jobs = FX_POINT[symbol], []
     start = pd.Timestamp(start_ms, unit="ms")
     end = pd.Timestamp.now(tz="UTC").tz_localize(None)
     if BAR_MIN >= 60:
+        for m in holes:
+            jobs.append((f"{DUKA}/{symbol}/{m.year}/{m.month - 1:02d}/BID_candles_hour_1.bi5",
+                         int(pd.Timestamp(m.start_time).timestamp() * 1000)))
         m = start.to_period("M")
         while m <= end.to_period("M"):
             base = int(pd.Timestamp(m.start_time).timestamp() * 1000)

@@ -771,3 +771,11 @@ def test_fx_bigger_candles_come_from_the_1h_file(tmp_path, monkeypatch):
     finally:
         evo.use_interval(keep)
     assert len(out) == 12 and abs(out.c.iloc[0] - h1.c.iloc[3]) < 1e-12
+
+
+def test_missing_months_found(evo):
+    t = pd.date_range(evo.TRAIN_START, periods=24 * 60, freq="h")
+    t = t[t.month != 2]                                            # a hole in February
+    df = pd.DataFrame(dict(t=(t.astype("int64") // 10**6)))
+    holes = [str(m) for m in evo.missing_months(df)]
+    assert str(pd.Timestamp(evo.TRAIN_START).to_period("M") + 1) in holes
