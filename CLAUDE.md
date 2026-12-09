@@ -144,18 +144,16 @@ or trade real money. Report every start/stop with reason and cost.
   C:\Users\abaom\OneDrive\Desktop\Abdullah's Brain\Projects\darwin-brains.md and
   ...\Projects\darwin-brains\ — update them in Arabic at the end of each work session.
 
-## State (2026-12-08, afternoon)
-- Railway still runs `python -u evo.py paper` with brains/latest.npy. Tournament (PR 14) waits for merge +
-  Abdullah's OK to switch the start command to `python -u evo.py tournament`.
-- Baseline 15m long-only: brains/candidate_1..4 (exam $1,012-$1,036 vs hold $810).
-- Profit experiments (A40, branch claude/profit-levers, ledger/exams_<exp>.csv = every exam):
-  4h 14/60 passed, mean $1,002, max $1,086 (~1.4%/mo), $0.25 | short(futures) 5/48, mean $848, max $1,137
-  (~2.2%/mo) | v2 3/18, mean $910 | hurdle 15%/yr 0/57 (brains stop trading). Hold ~$771.
-- MIXED (style in genes, FEATURES=v2, RISK=0.5): 13/90 passed in 1 h ($0.61). Evolution moved to 4h:
-  4h spot 11/55 (mean $881), 4h futures 1/26 (mean $783, max $1,121), 1h spot 1/7 (mean $998), 15m 0/2.
-- HONESTY: we pick the best of dozens of exams on the SAME 6 months -> selection bias inflates the best
-  numbers (a monkey-test-like risk). Means matter more than maxima; the tournament is the judge.
-- Month spend 2026-12: ~$8.03 of $15 (ledger/spend*.csv across branches until merged).
+## State (2026-12-09, early morning)
+- Railway runs `python -u evo.py tournament` with all passing brains (incl. main's candidate_5: 5m spot, $1,036 vs hold $767).
+- Open PRs, merge in order: 16 (v3) -> 17 (bigger brain) -> 18 (forex) -> 19 (fx1, quiet Telegram, crash logs, progress)
+  -> 20 (good days) -> 21 (fx-data via GitHub Actions).
+- Good days (GOOD_DAY=0.01, MIXED 1h/2h/4h, v2): 1/90 passed, mean $772 vs control 3/90, mean $845; hold $766 (exam window
+  fell ~23%). No help. Passing brains earn 0.4-1%/month by staying out of the falling market.
+- Observed: COLLECT attempts end in 1-2 min = populations go extinct fast in training; investigate.
+- Forex: Dukascopy stalls from RunPod. Workflow fx-data (GitHub Actions) fetches 1h (2h/4h resampled) with 3 threads + retries,
+  ~15-25 min per pair, resumes and publishes branch fx-data; forex pods read it (FX_OFFLINE=1). First forex experiment pending.
+- Month spend 2026-12: ~$12 of $25 (ledger/spend*.csv across branches; hand-stopped pods in ledger/spend_fx.csv).
 - RunPod overrides: after pasting env in the Raw editor you MUST click "Update Variables" (else the template
   defaults run: 2026-12-08 two 'forex' pods actually ran crypto 5m on main). Verify the rows before Deploy.
   Pods push ledger/progress_<exp>.txt after the download and after every attempt.
