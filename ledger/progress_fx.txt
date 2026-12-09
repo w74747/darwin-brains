@@ -1,22 +1,63 @@
-2026-12-09 03:42 UTC · data downloaded
-hours since start: 0.00
+2026-12-09 03:43 UTC · attempt 1 done (1 min), passed 0/3
+hours since start: 0.02
 
-deliver: ok ([pod] progress fx: pod started, downloading data)
-downloading EURUSD 1h ... using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call
-downloading USDJPY 1h ... using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call
-downloading GBPUSD 1h ... using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call
-downloading EURJPY 1h ... using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call
-downloading GBPJPY 1h ... using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call
-downloading XAUUSD 1h ... using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call
-downloading EURUSD 2h ... using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call
-downloading USDJPY 2h ... using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call
-downloading GBPUSD 2h ... using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call
-downloading EURJPY 2h ... using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call
-downloading GBPJPY 2h ... using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call
-downloading XAUUSD 2h ... using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call
-downloading EURUSD 4h ... using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call
-downloading USDJPY 4h ... using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call
-downloading GBPUSD 4h ... using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call
-downloading EURJPY 4h ... using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call
-downloading GBPJPY 4h ... using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call
-downloading XAUUSD 4h ... using the data fetched by GitHub Actions (branch fx-data), no Dukascopy call
+run 3 gen  250  styles alive: 2h-f:3 4h-f:96
+run 3 gen  250  alive  99  died   1 (total 572)  best train +0.027%/day  best held-out +0.039% (gen 21)  [0.0s/gen]
+run 3 gen  275  styles alive: 1h-f:1 2h-f:2 4h-s:1 4h-f:94
+run 3 gen  275  alive  98  died   2 (total 632)  best train +0.027%/day  best held-out +0.039% (gen 21)  [0.0s/gen]
+run 3 gen  300  styles alive: 2h-f:1 4h-s:2 4h-f:90
+run 3 gen  300  alive  93  died   7 (total 807)  best train +0.027%/day  best held-out +0.039% (gen 21)  [0.0s/gen]
+run 3 gen  325  styles alive: 1h-s:2 2h-s:2 4h-s:1 4h-f:89
+run 3 gen  325  alive  94  died   6 (total 994)  best train +0.027%/day  best held-out +0.039% (gen 21)  [0.0s/gen]
+run 3 gen  350  styles alive: 2h-s:1 2h-f:1 4h-f:87
+run 3 gen  350  alive  89  died  11 (total 1123)  best train +0.027%/day  best held-out +0.039% (gen 21)  [0.0s/gen]
+run 3 gen  375  styles alive: 1h-s:1 4h-f:92
+run 3 gen  375  alive  93  died   7 (total 1321)  best train +0.027%/day  best held-out +0.039% (gen 21)  [0.0s/gen]
+run 3 gen  400  styles alive: 2h-s:1 2h-f:2 4h-s:4 4h-f:87
+run 3 gen  400  alive  94  died   6 (total 1457)  best train +0.027%/day  best held-out +0.039% (gen 21)  [0.0s/gen]
+run 3: no held-out improvement for 400 generations, stopping at gen 421
+run 3: 1580 brains died in total
+
+best brain: run 3, gen 21, held-out +0.039%/day  ->  /workspace/state/brains/best.npy
+EURUSD    bot $    948.18   hold $    949.22   trades 2
+USDJPY    bot $  1,013.40   hold $  1,021.28   trades 6
+GBPUSD    bot $    973.74   hold $    974.27   trades 2
+EURJPY    bot $    969.31   hold $    969.44   trades 8
+GBPJPY    bot $    994.80   hold $    994.99   trades 8
+XAUUSD    bot $    877.11   hold $    845.02   trades 29
+
+average   bot $    962.76   hold $    959.04
+best brain on last 3 months (USDJPY): $1,000 -> $1,013.40
+months: 2026-09 -0.7%  2026-10 -1.2%  2026-11 -1.9%  ->  0/3 profitable (needs more than half)
+average trades per coin 9.2 (needs >= 6: an idle brain is not a skilled one)
+profitable on 1/6 coins, needs average > $1,002.00 (rent $2)  ->  FAILED (this brain dies)
+style 4h long-only, spread per pair  ->  about -1.26% a month
+days: average -0.059%/day, best +1.06%, worst -0.88%, 1 of 65 days above +1.0%, 0 below -1.0%
+EURUSD    bot $    948.63   hold $    949.22   trades 0
+USDJPY    bot $  1,022.09   hold $  1,021.28   trades 0
+GBPUSD    bot $    974.15   hold $    974.27   trades 0
+EURJPY    bot $    969.60   hold $    969.44   trades 0
+GBPJPY    bot $    994.43   hold $    994.99   trades 2
+XAUUSD    bot $    853.22   hold $    845.02   trades 37
+
+average   bot $    960.35   hold $    959.04
+best brain on last 3 months (USDJPY): $1,000 -> $1,022.09
+months: 2026-09 -0.6%  2026-10 -1.4%  2026-11 -2.1%  ->  0/3 profitable (needs more than half)
+average trades per coin 6.5 (needs >= 6: an idle brain is not a skilled one)
+profitable on 1/6 coins, needs average > $1,002.00 (rent $2)  ->  FAILED (this brain dies)
+style 4h long-only, spread per pair  ->  about -1.34% a month
+days: average -0.063%/day, best +0.94%, worst -0.88%, 0 of 65 days above +1.0%, 0 below -1.0%
+EURUSD    bot $    955.45   hold $    949.22   trades 22
+USDJPY    bot $  1,013.86   hold $  1,021.28   trades 12
+GBPUSD    bot $    977.45   hold $    974.27   trades 6
+EURJPY    bot $    980.79   hold $    969.44   trades 30
+GBPJPY    bot $    988.45   hold $    994.99   trades 22
+XAUUSD    bot $    879.55   hold $    845.02   trades 46
+
+average   bot $    965.92   hold $    959.04
+best brain on last 3 months (USDJPY): $1,000 -> $1,013.86
+months: 2026-09 -0.8%  2026-10 -1.0%  2026-11 -1.7%  ->  0/3 profitable (needs more than half)
+average trades per coin 23.0 (needs >= 6: an idle brain is not a skilled one)
+profitable on 1/6 coins, needs average > $1,002.00 (rent $2)  ->  FAILED (this brain dies)
+style 4h long/short, spread per pair  ->  about -1.15% a month
+days: average -0.054%/day, best +0.57%, worst -0.88%, 0 of 65 days above +1.0%, 0 below -1.0%
