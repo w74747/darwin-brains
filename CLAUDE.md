@@ -150,7 +150,10 @@ or trade real money. Report every start/stop with reason and cost.
   -> 20 (good days) -> 21 (fx-data via GitHub Actions).
 - Good days (GOOD_DAY=0.01, MIXED 1h/2h/4h, v2): 1/90 passed, mean $772 vs control 3/90, mean $845; hold $766 (exam window
   fell ~23%). No help. Passing brains earn 0.4-1%/month by staying out of the falling market.
-- Observed: COLLECT attempts end in 1-2 min = populations go extinct fast in training; investigate.
+- First real forex run (fx-data, MIXED 1h/2h/4h, v2, TEST_MONTHS=3): 0/90 passed, mean $960 = hold $959 ($0.27).
+- Why attempts end in 1-2 min (crypto and forex): NOT extinction. The best HELD-OUT score is reached by gen ~5-30 and
+  never improves, so patience (400) stops the run; training keeps improving = overfitting, no edge that generalises
+  to the held-out months. Next idea: walk-forward / simpler brains / stronger REG, not more inputs.
 - Forex: Dukascopy stalls from RunPod. Workflow fx-data (GitHub Actions) fetches 1h (2h/4h resampled) with 3 threads + retries,
   ~15-25 min per pair, resumes and publishes branch fx-data; forex pods read it (FX_OFFLINE=1). First forex experiment pending.
 - Month spend 2026-12: ~$12 of $25 (ledger/spend*.csv across branches; hand-stopped pods in ledger/spend_fx.csv).
