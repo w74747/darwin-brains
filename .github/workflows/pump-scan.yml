@@ -1,0 +1,44 @@
+# Pump scanner (scan/pump.py): every Binance USDT coin incl. delisted ones, 1h candles, chase-the-jump rules,
+# chosen on 2023-01..2025-06, judged on 2025-07.. against random entries. Paper research only, no keys used.
+name: pump-scan
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/pump-scan]
+    paths: ["scan/**", ".github/workflows/pump-scan.yml"]
+permissions:
+  contents: write
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q numpy pandas
+      - uses: actions/cache@v4
+        with:
+          path: scan/cache
+          key: pump-1h-${{ github.run_id }}
+          restore-keys: pump-1h-
+      - name: scan
+        run: python -u scan/pump.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pump-results
+          path: scan/results
+      - name: publish to branch scan-results
+        if: always()
+        run: |
+          [ -f scan/results/report.json ] || { echo "no report"; exit 0; }
+          mkdir -p /tmp/out && cp -r scan/results /tmp/out/
+          cd /tmp/out
+          git init -q -b scan-results
+          git config user.name "darwin-brains scan"
+          git config user.email "w74747@users.noreply.github.com"
+          git add results
+          git commit -q -m "pump scan $(date -u +%F)"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" scan-results
