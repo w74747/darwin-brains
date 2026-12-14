@@ -30,13 +30,13 @@ def test_trade_returns_timing_and_costs():
 
 
 def test_short_stop_loss():
-    t = np.arange(0, 6000) * 60000
-    o = np.full(6000, 100.0); c = o.copy(); h = o.copy()
+    t = np.arange(0, 9000) * 90000
+    o = np.full(9000, 100.0); c = o.copy(); h = o.copy()
     i0 = 3000
     h[i0 + 60 + 10] = 130                                     # squeeze 10 min after entry, then back down
     c[i0 + 60 + 4320 - 1] = 80
     w = dict(t=t, o=o, c=c, h=h, l=np.minimum(o, c))
-    r = L.trade_returns(w, i0 * 60000, 0.0)
+    r = L.trade_returns(w, i0 * 90000, 0.0)
     assert abs(r[("short", 60, 4320)] - 0.20) < 1e-12         # without stop: +20%
     assert abs(r[("short_sl25", 60, 4320)] - (-0.25)) < 1e-12  # stopped at +25%
     assert abs(r[("short_sl40", 60, 4320)] - 0.20) < 1e-12     # 40% stop not hit
