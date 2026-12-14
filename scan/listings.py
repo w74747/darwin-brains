@@ -12,7 +12,7 @@ Costs per side: perpetual 0.05% fee + 0.1% slippage, spot 0.1% + 0.1%.
 Baseline (monkeys): the same symbol at random minutes 5-30 days BEFORE the event, same delay and hold.
 Settings are chosen on events before SPLIT and judged on events after it. Paper research only.
 """
-import io, os, re, json, time, zipfile, urllib.request, urllib.error
+import io, os, re, json, time, zipfile, threading, urllib.request, urllib.error
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import pandas as pd
@@ -26,6 +26,22 @@ COST = {"perp": 0.0005 + 0.001, "spot": 0.001 + 0.001}
 DELAYS, HOLDS = [1, 2, 5, 15, 60], [15, 60, 240, 1440, 4320]          # minutes
 MONKEYS, MIN_N = 5, int(os.environ.get("EV_MIN_N", "30"))
 H = {"User-Agent": "Mozilla/5.0 (darwin-brains research)", "Accept": "application/json"}
+
+
+def _save(path, **arrays):
+    """atomic write: threads may ask for the same file at once"""
+    os.makedirs(CACHE, exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.npz"
+    np.savez_compressed(tmp, **arrays)
+    os.replace(tmp, path)
+
+
+def _load(path):
+    try:
+        z = np.load(path)
+        return {k: z[k] for k in z.files}
+    except Exception:
+        return None
 
 
 def _get(url, tries=5):
@@ -82,9 +98,8 @@ def day_url(kind, sym, day):
 def day_candles(kind, sym, day):
     """1m candles of one UTC day as arrays (t ms, o, c, h, l); empty when the pair did not trade"""
     path = f"{CACHE}/{kind}_{sym}_{day}.npz"
-    if os.path.exists(path):
-        z = np.load(path)
-        return {k: z[k] for k in z.files}
+    if os.path.exists(path) and (z := _load(path)) is not None:
+        return z
     raw = _get(day_url(kind, sym, day))
     d = {k: np.zeros(0) for k in ("t", "o", "h", "l", "c")}
     if raw:
@@ -94,8 +109,7 @@ def day_candles(kind, sym, day):
         t = df[0].to_numpy()
         t = np.where(t > 1e14, t // 1000, t)
         d = dict(t=t, o=df[1].to_numpy(), h=df[2].to_numpy(), l=df[3].to_numpy(), c=df[4].to_numpy())
-    os.makedirs(CACHE, exist_ok=True)
-    np.savez_compressed(path, **d)
+    _save(path, **d)
     return d
 
 
@@ -123,8 +137,9 @@ def funding(sym, t_from, t_to):
     for m in pd.period_range(pd.Timestamp(t_from, unit="ms").to_period("M"),
                              pd.Timestamp(t_to, unit="ms").to_period("M"), freq="M"):
         path = f"{CACHE}/fund_{sym}_{m}.npz"
-        if os.path.exists(path):
-            z = np.load(path); t, r = z["t"], z["r"]
+        z = _load(path) if os.path.exists(path) else None
+        if z is not None:
+            t, r = z["t"], z["r"]
         else:
             raw = _get(f"{VISION}/futures/um/monthly/fundingRate/{sym}/{sym}-fundingRate-{m}.zip")
             t = r = np.zeros(0)
@@ -132,8 +147,7 @@ def funding(sym, t_from, t_to):
                 with zipfile.ZipFile(io.BytesIO(raw)) as zf:
                     df = pd.read_csv(zf.open(zf.namelist()[0]))
                 t, r = df.iloc[:, 0].to_numpy(float), df.iloc[:, -1].to_numpy(float)
-            os.makedirs(CACHE, exist_ok=True)
-            np.savez_compressed(path, t=t, r=r)
+            _save(path, t=t, r=r)
         if len(t):
             seen = True
             tot += float(r[(t > t_from) & (t <= t_to)].sum())
