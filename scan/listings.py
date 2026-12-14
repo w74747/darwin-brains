@@ -24,6 +24,7 @@ SPLIT = pd.Timestamp(os.environ.get("EV_SPLIT", "2025-07-01")).value // 10**6
 OUT, CACHE = os.environ.get("EV_OUT", "scan/results_listings"), os.environ.get("EV_CACHE", "scan/cache_1m")
 COST = {"perp": 0.0005 + 0.001, "spot": 0.001 + 0.001}
 DELAYS, HOLDS = [1, 2, 5, 15, 60], [15, 60, 240, 1440, 4320]          # minutes
+STOPS = [0.15, 0.25, 0.40]                                                 # short stop-loss: price up this much
 MONKEYS, MIN_N = 5, int(os.environ.get("EV_MIN_N", "30"))
 H = {"User-Agent": "Mozilla/5.0 (darwin-brains research)", "Accept": "application/json"}
 
@@ -156,7 +157,7 @@ def funding(sym, t_from, t_to):
 
 def trade_returns(w, t0, cost):
     """{(side, delay, hold): net return} for a trade around minute t0 (ms), plus run-up / jump"""
-    t, o, c = w["t"], w["o"], w["c"]
+    t, o, c, h = w["t"], w["o"], w["c"], w["h"]
     i0 = np.searchsorted(t, (t0 // 60000) * 60000)          # the minute the announcement fell in
     if i0 >= len(t) or i0 < 61:
         return None
@@ -172,6 +173,17 @@ def trade_returns(w, t0, cost):
             g = c[x] / o[e]
             res[("long", d, hd)] = float(g * (1 - cost) / (1 + cost) - 1)
             res[("short", d, hd)] = float((2 - g) * (1 - cost) / (1 + cost) - 1)   # 1x short, same costs
+            hi = h[e:x + 1]
+            for sl in STOPS:                                  # stop: buy back when the price rises sl above entry
+                lvl = o[e] * (1 + sl)
+                hit = np.flatnonzero(hi >= lvl)
+                if len(hit):
+                    j = e + hit[0]
+                    px = max(o[j], lvl) if j > e else lvl        # a jump over the stop fills at the open
+                    gs = px / o[e]
+                else:
+                    gs = g
+                res[(f"short_sl{int(sl * 100)}", d, hd)] = float((2 - gs) * (1 - cost) / (1 + cost) - 1)
     return res
 
 
@@ -218,8 +230,8 @@ def table(rows, monk):
     for typ in ("spot", "perp"):
         ev = [r for r in rows if r["typ"] == typ]
         mk = [m for m in monk if m["typ"] == typ]
-        for side in ("long", "short"):
-            if side == "short" and typ == "perp":          # the measured market is spot: no shorting
+        for side in ["long", "short"] + [f"short_sl{int(s * 100)}" for s in STOPS]:
+            if side.startswith("short") and typ == "perp":          # the measured market is spot: no shorting
                 continue
             for d in DELAYS:
                 for hd in HOLDS:
