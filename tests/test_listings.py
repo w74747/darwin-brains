@@ -6,7 +6,8 @@ L = importlib.util.module_from_spec(spec); spec.loader.exec_module(L)
 
 
 def test_classify_titles():
-    assert L.classify("Binance Will List Predict (PREDICT) with Seed Tag Applied") == []
+    assert L.classify("Binance Will List Predict (PREDICT) with Seed Tag Applied") == [("spot", "PREDICT")]
+    assert L.classify("Introducing Lombard (BARD) on Binance HODLer Airdrops! Earn BARD With BNB") == [("spot", "BARD")]
     assert L.classify("Binance Will List Pyth Network (PYTH)") == [("spot", "PYTH")]
     assert L.classify("Binance Futures Will Launch USDⓈ-M 1000PEPEUSDT and WIFUSDT Perpetual Contract") == \
         [("perp", "PEPE"), ("perp", "WIF")]

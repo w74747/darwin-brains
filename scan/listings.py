@@ -56,8 +56,8 @@ def announcements():
     return [a for a in out if a[1] >= START]
 
 
-SKIP = re.compile(r"delist|remov|postpone|resume|monitoring|seed tag|alpha|pre-market|bstocks|tokenized|"
-                  r"fiat|airdrop concluded|launchpool|megadrop|copy trading|options|deliver|quarterly", re.I)
+SKIP = re.compile(r"delist|remov|postpone|resume|monitoring|pre-market|bstocks|tokenized|"
+                  r"fiat|concluded|copy trading|options|deliver|quarterly|\bon earn\b|vip loan|\bconvert\b|margin\b", re.I)
 
 
 def classify(title):
@@ -68,7 +68,7 @@ def classify(title):
     if m:
         ts = re.findall(r"\b(?:1000000|1000)?([A-Z0-9]{2,15}?)USDT\b", title)
         return [("perp", t) for t in dict.fromkeys(ts)]
-    if re.search(r"\bWill List\b|\bLists\b|\bWill Add\b.*\bSpot\b", title, re.I):
+    if re.search(r"\bWill List\b|\bLists\b|\bWill Add\b.*\bSpot\b|HODLer Airdrops|Launchpool|Megadrop", title, re.I):
         ts = re.findall(r"\(([A-Z0-9]{2,15})\)", title)
         return [("spot", t) for t in dict.fromkeys(ts)]
     return []
@@ -202,6 +202,8 @@ def main():
     events = [(typ, tic, t0, title) for title, t0 in ann for typ, tic in classify(title)]
     print(f"{len(ann)} announcements since {pd.Timestamp(START, unit='ms').date()}, {len(events)} listing events",
           flush=True)
+    pd.DataFrame([(title, t0, ";".join(f"{a}:{b}" for a, b in classify(title))) for title, t0 in ann],
+                 columns=["title", "t", "events"]).to_csv(f"{OUT}/titles.csv", index=False)
     rows, monk = study(events)
     print(f"{len(rows)} events had a market that traded before the announcement", flush=True)
     tab = table(rows, monk)
