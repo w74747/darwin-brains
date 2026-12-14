@@ -117,6 +117,29 @@ def market_for(typ, tic, t0):
     return None
 
 
+def funding(sym, t_from, t_to):
+    """sum of funding rates paid at funding times in (t_from, t_to]; a short RECEIVES this (negative = pays)"""
+    tot, seen = 0.0, False
+    for m in pd.period_range(pd.Timestamp(t_from, unit="ms").to_period("M"),
+                             pd.Timestamp(t_to, unit="ms").to_period("M"), freq="M"):
+        path = f"{CACHE}/fund_{sym}_{m}.npz"
+        if os.path.exists(path):
+            z = np.load(path); t, r = z["t"], z["r"]
+        else:
+            raw = _get(f"{VISION}/futures/um/monthly/fundingRate/{sym}/{sym}-fundingRate-{m}.zip")
+            t = r = np.zeros(0)
+            if raw:
+                with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+                    df = pd.read_csv(zf.open(zf.namelist()[0]))
+                t, r = df.iloc[:, 0].to_numpy(float), df.iloc[:, -1].to_numpy(float)
+            os.makedirs(CACHE, exist_ok=True)
+            np.savez_compressed(path, t=t, r=r)
+        if len(t):
+            seen = True
+            tot += float(r[(t > t_from) & (t <= t_to)].sum())
+    return tot if seen else np.nan
+
+
 def trade_returns(w, t0, cost):
     """{(side, delay, hold): net return} for a trade around minute t0 (ms), plus run-up / jump"""
     t, o, c = w["t"], w["o"], w["c"]
@@ -153,6 +176,11 @@ def study(events):
         r = trade_returns(window(kind, sym, t0), t0, cost)
         if r is None:
             return None, []
+        if kind == "um":
+            for d in (1, 60):
+                for hd in (1440, 4320):
+                    a = (t0 // 60000 + d) * 60000
+                    r[f"fund_{d}_{hd}"] = funding(sym, a, a + hd * 60000)
         base = []
         for _ in range(MONKEYS):
             tm = t0 - int(rng.integers(5 * 86400_000, 30 * 86400_000))
@@ -208,8 +236,8 @@ def main():
     print(f"{len(rows)} events had a market that traded before the announcement", flush=True)
     tab = table(rows, monk)
     tab.to_csv(f"{OUT}/settings.csv", index=False)
-    pd.DataFrame([{k: v for k, v in r.items() if not isinstance(k, tuple)} for r in rows]).to_csv(
-        f"{OUT}/events.csv", index=False)
+    pd.DataFrame([{(f"{k[0]}_{k[1]}_{k[2]}" if isinstance(k, tuple) else k): v for k, v in r.items()}
+                  for r in rows]).to_csv(f"{OUT}/events.csv", index=False)
     rep = dict(events=len(events), measured=len(rows), split=str(pd.Timestamp(SPLIT, unit="ms").date()),
                costs={k: f"{v:.2%} per side" for k, v in COST.items()}, by_type={}, best=[])
     for typ in ("spot", "perp"):
