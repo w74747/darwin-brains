@@ -1,0 +1,43 @@
+# Listing event study (scan/listings.py): Binance listing announcements, price reaction at realistic delays.
+name: listing-study
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/listing-study]
+    paths: ["scan/listings.py", ".github/workflows/listings.yml"]
+permissions:
+  contents: write
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q numpy pandas
+      - uses: actions/cache@v4
+        with:
+          path: scan/cache_1m
+          key: listings-1m-${{ github.run_id }}
+          restore-keys: listings-1m-
+      - name: scan
+        run: python -u scan/listings.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: listing-results
+          path: scan/results_listings
+      - name: publish to branch scan-results-listings
+        if: always()
+        run: |
+          [ -f scan/results_listings/report.json ] || { echo "no report"; exit 0; }
+          mkdir -p /tmp/out && cp -r scan/results_listings /tmp/out/results
+          cd /tmp/out
+          git init -q -b scan-results-listings
+          git config user.name "darwin-brains scan"
+          git config user.email "w74747@users.noreply.github.com"
+          git add results
+          git commit -q -m "listing study $(date -u +%F)"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" scan-results-listings
