@@ -1027,6 +1027,14 @@ def tour_weekly_kill(rows, dead, now, start):
     return worst["name"]
 
 
+def listbot_status():
+    try:
+        import listbot
+        return listbot.Bot(os.path.join(REPORTS, "listbot", "state.json")).status()
+    except Exception as ex:
+        return f"🤖 بوت الإدراج: {ex}"
+
+
 def cmd_tournament(a):
     import subprocess as sp
     from zoneinfo import ZoneInfo
@@ -1040,7 +1048,11 @@ def cmd_tournament(a):
         time.sleep(600)
     tg("🏁 بدأت البطولة: كل عقل ناجح يتداول ورقياً على 12 عملة بـ 1,000$ وهمية. "
        "اللي ينزل 35% عن أعلى قمة له يموت، وكل أسبوع يموت الأخير.")
+    listbot = None
     while True:
+        if os.environ.get("LISTBOT", "1") != "0" and (listbot is None or listbot.poll() is not None):
+            listbot = sp.Popen([sys.executable, "-u", os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                               "listbot.py")])   # listing paper bot (restarted if it dies)
         brains = tour_brains()
         if brains != known:                                    # new brains arrived: (re)start the workers
             for p in procs.values():
@@ -1064,7 +1076,7 @@ def cmd_tournament(a):
         if killed:
             json.dump(dead, open(dead_f, "w"))
             tg(f"⚔️ نهاية الأسبوع: {killed} مات لأنه آخر الترتيب.\n\n" + tour_text(*tour_board()))
-        STATUS["text"] = tour_text(rows, hold)
+        STATUS["text"] = tour_text(rows, hold) + "\n\n" + listbot_status()
         local = datetime.now(ZoneInfo("Asia/Muscat"))
         day = local.strftime("%Y-%m-%d")
         if meta.get("last_report") != day and local.hour >= 20 and rows:

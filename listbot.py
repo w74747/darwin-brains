@@ -1,0 +1,181 @@
+"""Listing paper bot: the one rule that held up on data it had not seen (scan/listings.py, 2026-12-15).
+
+When Binance announces a SPOT listing of a coin that already has a USDT-M perpetual, wait 60 minutes, then
+PAPER-short the perpetual with 10% of the fake account; buy back when the price rises 25% above the entry
+(stop) or after 72 hours. Backtest 2023-2026: +9.7% per trade before 2025-07, +7.2% after (47 trades),
+worst -46%; this bot is the live check on the future. PAPER ONLY: no keys, no orders, public data only.
+Costs as in the study: 0.05% fee + 0.1% slippage per side; funding is added at the close (a short receives
+positive funding). State: $STATE_DIR/reports/listbot/state.json. Telegram (Arabic) via evo.tg.
+"""
+import json, os, re, sys, time, urllib.request
+from datetime import datetime, timezone
+
+FEED = "https://www.binance.com/bapi/composite/v1/public/cms/article/list/query?type=1&catalogId=48&pageNo=1&pageSize=20"
+FAPI = "https://fapi.binance.com/fapi/v1"
+DELAY_MIN, HOLD_MIN, STOP, FRAC = 60, 4320, 0.25, 0.10
+COST = 0.0005 + 0.001
+START_CASH = 1000.0
+H = {"User-Agent": "Mozilla/5.0 (darwin-brains paper bot)", "Accept": "application/json"}
+
+SKIP = re.compile(r"delist|remov|postpone|resume|monitoring|pre-market|bstocks|tokenized|"
+                  r"fiat|concluded|copy trading|options|deliver|quarterly|\bon earn\b|vip loan|\bconvert\b|margin\b", re.I)
+
+
+def classify(title):
+    """tickers of a plain new SPOT listing (same rule as scan/listings.py); [] otherwise"""
+    if SKIP.search(title) or re.search(r"Futures Will Launch", title, re.I):
+        return []
+    if re.search(r"\bWill List\b|\bLists\b|\bWill Add\b.*\bSpot\b|HODLer Airdrops|Launchpool|Megadrop", title, re.I):
+        return list(dict.fromkeys(re.findall(r"\(([A-Z0-9]{2,15})\)", title)))
+    return []
+
+
+def get_json(url):
+    with urllib.request.urlopen(urllib.request.Request(url, headers=H), timeout=30) as r:
+        return json.loads(r.read())
+
+
+def articles():
+    return [(a["id"], a["title"], int(a["releaseDate"]))
+            for a in get_json(FEED)["data"]["catalogs"][0]["articles"]]
+
+
+def perp_for(ticker, t0, info=None):
+    """the USDT perpetual of ticker that was trading at least a day before t0 (ms), else None"""
+    info = info or get_json(f"{FAPI}/exchangeInfo")
+    syms = {s["symbol"]: s for s in info["symbols"]
+            if s.get("contractType") == "PERPETUAL" and s.get("status") == "TRADING"}
+    for sym in (f"{ticker}USDT", f"1000{ticker}USDT", f"1000000{ticker}USDT"):
+        s = syms.get(sym)
+        if s and int(s.get("onboardDate", 0)) < t0 - 86_400_000:
+            return sym
+    return None
+
+
+def last_price(sym):
+    return float(get_json(f"{FAPI}/ticker/price?symbol={sym}")["price"])
+
+
+def high_since(sym, t_ms):
+    """highest 1m high since t_ms (catches a squeeze between two checks)"""
+    ks = get_json(f"{FAPI}/klines?symbol={sym}&interval=1m&startTime={int(t_ms)}&limit=1000")
+    return max((float(k[2]) for k in ks), default=0.0)
+
+
+def funding_sum(sym, t_from, t_to):
+    rs = get_json(f"{FAPI}/fundingRate?symbol={sym}&startTime={int(t_from)}&endTime={int(t_to)}&limit=1000")
+    return sum(float(r["fundingRate"]) for r in rs)
+
+
+def short_return(entry, exit_px, fund):
+    """net return of a 1x short with costs on both sides; fund = funding received (positive rate)"""
+    g = exit_px / entry
+    return (2 - g) * (1 - COST) / (1 + COST) - 1 + fund
+
+
+class Bot:
+    def __init__(self, path, send=print, now=lambda: time.time() * 1000, api=None):
+        self.path, self.send, self.now = path, send, now
+        self.api = api or sys.modules[__name__]
+        self.s = json.load(open(path)) if os.path.exists(path) else None
+
+    def save(self):
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        tmp = self.path + ".tmp"
+        json.dump(self.s, open(tmp, "w"), indent=1)
+        os.replace(tmp, self.path)
+
+    def equity(self):
+        return self.s["cash"] + sum(p["stake"] for p in self.s["open"])
+
+    def start(self, arts):
+        """first run: everything already published is history, not a signal"""
+        self.s = dict(cash=START_CASH, seen=[a[0] for a in arts], pending=[], open=[], closed=[],
+                      started=self.now())
+        self.save()
+        self.send("🤖 بدأ بوت الإدراج الورقي: إذا Binance أعلن إدراج عملة لها عقد آجل من قبل، نبيعها بيع ورقي "
+                  "بعد ساعة بـ 10% من الحساب الوهمي (1,000$)، وقف خسارة +25%، وإغلاق بعد 3 أيام.")
+
+    def step(self):
+        arts = self.api.articles()
+        if self.s is None:
+            return self.start(arts)
+        now = self.now()
+        for aid, title, t0 in arts:                                  # 1) new announcements
+            if aid in self.s["seen"]:
+                continue
+            self.s["seen"].append(aid)
+            for tic in classify(title):
+                sym = self.api.perp_for(tic, t0)
+                if not sym:
+                    continue
+                at = t0 + DELAY_MIN * 60_000
+                self.s["pending"].append(dict(sym=sym, title=title, t0=t0, at=at))
+                self.send(f"📢 إعلان إدراج: {title}\nالعقد: {sym}\n"
+                          f"بيع ورقي بعد ساعة (الساعة {fmt(at)} بتوقيت مسقط).")
+        for p in list(self.s["pending"]):                           # 2) entries due
+            if now < p["at"]:
+                continue
+            self.s["pending"].remove(p)
+            px = self.api.last_price(p["sym"])
+            stake = round(FRAC * self.equity(), 2)
+            if stake <= 0 or stake > self.s["cash"]:
+                continue
+            self.s["cash"] -= stake
+            pos = dict(p, entry=px, entry_t=now, stake=stake, stop=px * (1 + STOP), exit_by=now + HOLD_MIN * 60_000)
+            self.s["open"].append(pos)
+            self.send(f"🔻 بيع ورقي {p['sym']} بسعر {px:g} بمبلغ {stake:,.2f}$\n"
+                      f"وقف الخسارة {pos['stop']:g} (+25%)، الإغلاق بعد 3 أيام ({fmt(pos['exit_by'])}).")
+        for pos in list(self.s["open"]):                            # 3) stops and time exits
+            hi = self.api.high_since(pos["sym"], pos.get("checked", pos["entry_t"]))
+            pos["checked"] = now
+            reason = None
+            if hi >= pos["stop"]:
+                exit_px, reason = pos["stop"], "وقف الخسارة"
+            elif now >= pos["exit_by"]:
+                exit_px, reason = self.api.last_price(pos["sym"]), "انتهت 3 أيام"
+            if not reason:
+                continue
+            fund = self.api.funding_sum(pos["sym"], pos["entry_t"], now)
+            r = short_return(pos["entry"], exit_px, fund)
+            back = pos["stake"] * (1 + r)
+            self.s["cash"] += back
+            self.s["open"].remove(pos)
+            self.s["closed"].append(dict(pos, exit=exit_px, exit_t=now, fund=fund, ret=r, reason=reason))
+            n = len(self.s["closed"])
+            wins = sum(c["ret"] > 0 for c in self.s["closed"])
+            self.send(f"{'✅' if r > 0 else '❌'} أغلقنا {pos['sym']} ({reason}) بسعر {exit_px:g}: "
+                      f"{r:+.1%} ({back - pos['stake']:+,.2f}$)\n"
+                      f"الحساب الوهمي: {self.equity():,.2f}$ | الصفقات {n}، الرابحة {wins}.")
+        self.s["seen"] = self.s["seen"][-500:]
+        self.save()
+
+    def status(self):
+        if not self.s:
+            return "🤖 بوت الإدراج: لم يبدأ بعد"
+        closed = self.s["closed"]
+        avg = sum(c["ret"] for c in closed) / len(closed) if closed else 0.0
+        return (f"🤖 بوت الإدراج الورقي: الحساب {self.equity():,.2f}$ (بدأ بـ 1,000$)\n"
+                f"صفقات مغلقة {len(closed)}، متوسطها {avg:+.1%} | مفتوحة {len(self.s['open'])} | "
+                f"تنتظر {len(self.s['pending'])}")
+
+
+def fmt(t_ms):
+    from zoneinfo import ZoneInfo
+    return datetime.fromtimestamp(t_ms / 1000, tz=timezone.utc).astimezone(ZoneInfo("Asia/Muscat")).strftime("%m-%d %H:%M")
+
+
+def main():
+    import evo
+    bot = Bot(os.path.join(evo.REPORTS, "listbot", "state.json"), send=lambda t: evo.tg(t, status=False))
+    print("listing paper bot: checking the Binance feed every minute", flush=True)
+    while True:
+        try:
+            bot.step()
+        except Exception as e:                                      # network hiccups: try again next minute
+            print("listbot error:", e, flush=True)
+        time.sleep(60)
+
+
+if __name__ == "__main__":
+    main()
