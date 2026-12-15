@@ -11,6 +11,10 @@ import json, os, re, sys, time, urllib.request
 from datetime import datetime, timezone
 
 FEED = "https://www.binance.com/bapi/composite/v1/public/cms/article/list/query?type=1&catalogId=48&pageNo=1&pageSize=20"
+FAST = "https://www.binance.com/bapi/composite/v1/public/cms/article/list/query?type=1&catalogId=48&pageNo=1&pageSize=5&_={}"
+FAST_POLL = float(os.environ.get("LISTBOT_FAST", "2"))        # seconds between quick looks at the feed
+FAST_HOLD = 300                                                # fast trade: buy at once, sell after 5 minutes
+ORDER_MS = 300                                                 # time an order would need to reach the exchange
 FAPI = "https://fapi.binance.com/fapi/v1"
 DELAY_MIN, HOLD_MIN, STOP, FRAC = 60, 4320, 0.25, 0.10
 COST = 0.0005 + 0.001
@@ -35,9 +39,15 @@ def get_json(url):
         return json.loads(r.read())
 
 
-def articles():
+def articles(url=FEED):
     return [(a["id"], a["title"], int(a["releaseDate"]))
-            for a in get_json(FEED)["data"]["catalogs"][0]["articles"]]
+            for a in get_json(url)["data"]["catalogs"][0]["articles"]]
+
+
+def first_trade_after(sym, t_ms):
+    """price of the first trade at or after t_ms on the perpetual (what a market order would have met)"""
+    ts = get_json(f"{FAPI}/aggTrades?symbol={sym}&startTime={int(t_ms)}&endTime={int(t_ms) + 60_000}&limit=1")
+    return (float(ts[0]["p"]), int(ts[0]["T"])) if ts else (None, None)
 
 
 def perp_for(ticker, t0, info=None):
@@ -96,8 +106,52 @@ class Bot:
         self.send("🤖 بدأ بوت الإدراج الورقي: إذا Binance أعلن إدراج عملة لها عقد آجل من قبل، نبيعها بيع ورقي "
                   "بعد ساعة بـ 10% من الحساب الوهمي (1,000$)، وقف خسارة +25%، وإغلاق بعد 3 أيام.")
 
-    def step(self):
-        arts = self.api.articles()
+    def fast(self, arts, now):
+        """quick look: record how many seconds after its publish time we saw each new announcement, and
+        register a FAST paper trade (buy the perpetual at once, sell after 5 min) for spot listings"""
+        if self.s is None:
+            return
+        fs = self.s.setdefault("fast_seen", [])
+        if not fs:                                                 # first quick look: all of it is old
+            fs += [a[0] for a in arts]
+            return
+        for aid, title, t0 in arts:
+            if aid in fs:
+                continue
+            fs.append(aid)
+            lat = (now - t0) / 1000
+            self.s.setdefault("latency", []).append(round(lat, 2))
+            print(f"listbot: saw '{title[:60]}' {lat:.1f}s after publish", flush=True)
+            for tic in classify(title):
+                sym = self.api.perp_for(tic, t0)
+                if sym:
+                    self.s.setdefault("fast_pending", []).append(
+                        dict(sym=sym, title=title, t0=t0, seen=now, lat=lat))
+        self.s["fast_seen"] = fs[-200:]
+
+    def fast_results(self, now):
+        """5+ minutes later: price the fast trade from the real trades (entry = first trade after we would
+        have sent the order, exit = first trade 5 minutes later)"""
+        for f in list(self.s.get("fast_pending", [])):
+            if now < f["seen"] + (FAST_HOLD + 120) * 1000:
+                continue
+            self.s["fast_pending"].remove(f)
+            entry, te = self.api.first_trade_after(f["sym"], f["seen"] + ORDER_MS)
+            ref, _ = self.api.first_trade_after(f["sym"], f["t0"] - 60_000)
+            exit_px, _ = self.api.first_trade_after(f["sym"], (te or 0) + FAST_HOLD * 1000) if entry else (None, None)
+            if not entry or not exit_px:
+                continue
+            r = exit_px / entry * (1 - COST) / (1 + COST) - 1
+            gone = entry / ref - 1 if ref else float("nan")
+            self.s.setdefault("fast_closed", []).append(dict(f, entry=entry, exit=exit_px, ret=r, gone=gone))
+            fc = self.s["fast_closed"]
+            self.send(f"⚡ اختبار السرعة {f['sym']}: شفنا الإعلان بعد {f['lat']:.1f} ثانية؛ "
+                      f"السعر كان ارتفع {gone:+.1%} قبل وصولنا.\n"
+                      f"شراء ورقي فوري وبيع بعد 5 دقائق: {r:+.1%} | "
+                      f"متوسط صفقات السرعة {sum(x['ret'] for x in fc) / len(fc):+.1%} ({len(fc)} صفقة).")
+
+    def step(self, arts=None):
+        arts = arts if arts is not None else self.api.articles()
         if self.s is None:
             return self.start(arts)
         now = self.now()
@@ -147,6 +201,7 @@ class Bot:
             self.send(f"{'✅' if r > 0 else '❌'} أغلقنا {pos['sym']} ({reason}) بسعر {exit_px:g}: "
                       f"{r:+.1%} ({back - pos['stake']:+,.2f}$)\n"
                       f"الحساب الوهمي: {self.equity():,.2f}$ | الصفقات {n}، الرابحة {wins}.")
+        self.fast_results(now)
         self.s["seen"] = self.s["seen"][-500:]
         self.save()
 
@@ -155,9 +210,15 @@ class Bot:
             return "🤖 بوت الإدراج: لم يبدأ بعد"
         closed = self.s["closed"]
         avg = sum(c["ret"] for c in closed) / len(closed) if closed else 0.0
+        lat = sorted(self.s.get("latency", []))
+        fc = self.s.get("fast_closed", [])
+        speed = (f"\n⚡ سرعتنا: {len(lat)} إعلان، الوسيط {lat[len(lat) // 2]:.1f} ثانية، "
+                 f"تحت ثانيتين {sum(x < 2 for x in lat)}" if lat else "\n⚡ سرعتنا: لا إعلانات بعد")
+        if fc:
+            speed += f" | صفقات السرعة {len(fc)}، متوسطها {sum(x['ret'] for x in fc) / len(fc):+.1%}"
         return (f"🤖 بوت الإدراج الورقي: الحساب {self.equity():,.2f}$ (بدأ بـ 1,000$)\n"
                 f"صفقات مغلقة {len(closed)}، متوسطها {avg:+.1%} | مفتوحة {len(self.s['open'])} | "
-                f"تنتظر {len(self.s['pending'])}")
+                f"تنتظر {len(self.s['pending'])}" + speed)
 
 
 def fmt(t_ms):
@@ -168,13 +229,25 @@ def fmt(t_ms):
 def main():
     import evo
     bot = Bot(os.path.join(evo.REPORTS, "listbot", "state.json"), send=lambda t: evo.tg(t, status=False))
-    print("listing paper bot: checking the Binance feed every minute", flush=True)
+    print(f"listing paper bot: quick look every {FAST_POLL:g}s, trades checked every minute", flush=True)
+    last_step, pause, errors = 0.0, FAST_POLL, 0
     while True:
         try:
-            bot.step()
-        except Exception as e:                                      # network hiccups: try again next minute
-            print("listbot error:", e, flush=True)
-        time.sleep(60)
+            now = time.time() * 1000
+            bot.fast(articles(FAST.format(int(now))), now)      # cache-busting: see the newest version
+            errors, pause = 0, FAST_POLL
+        except Exception as e:                                      # too many requests or a hiccup: slow down
+            errors += 1
+            pause = min(60.0, FAST_POLL * 2 ** min(errors, 5))
+            if errors in (1, 5, 20):
+                print(f"listbot quick look error ({errors}x, next in {pause:.0f}s):", e, flush=True)
+        if time.time() - last_step >= 60:
+            last_step = time.time()
+            try:
+                bot.step()
+            except Exception as e:                                  # network hiccups: try again next minute
+                print("listbot error:", e, flush=True)
+        time.sleep(pause)
 
 
 if __name__ == "__main__":
