@@ -40,3 +40,18 @@ def test_short_stop_loss():
     assert abs(r[("short", 60, 4320)] - 0.20) < 1e-12         # without stop: +20%
     assert abs(r[("short_sl25", 60, 4320)] - (-0.25)) < 1e-12  # stopped at +25%
     assert abs(r[("short_sl40", 60, 4320)] - 0.20) < 1e-12     # 40% stop not hit
+
+
+def test_tick_measure():
+    import importlib.util, sys
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scan"))
+    spec = importlib.util.spec_from_file_location("ticks", os.path.join(os.path.dirname(__file__), "..", "scan", "ticks.py"))
+    T = importlib.util.module_from_spec(spec); spec.loader.exec_module(T)
+    t0 = 1_000_000_000
+    t = np.array([t0 - 5000, t0 + 500, t0 + 1500, t0 + 3000, t0 + 63000, t0 + 4000_000], float)
+    p = np.array([100, 105, 108, 110, 120, 90], float)
+    r = T.measure(t, p, t0, 0.0015)
+    assert abs(r["move_1"] - 0.08) < 1e-12 and abs(r["move_2"] - 0.10) < 1e-12   # first trade after +1s is 108
+    c = 0.0015
+    assert abs(r["long_2_300"] - (120 / 110 * (1 - c) / (1 + c) - 1)) < 1e-12 and "long_2_60" not in r
+    assert abs(r["peak"] - 0.20) < 1e-12 and r["peak_s"] == 63
