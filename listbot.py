@@ -11,7 +11,7 @@ import json, os, re, sys, time, urllib.request
 from datetime import datetime, timezone
 
 FEED = "https://www.binance.com/bapi/composite/v1/public/cms/article/list/query?type=1&catalogId=48&pageNo=1&pageSize=20"
-FAST = "https://www.binance.com/bapi/composite/v1/public/cms/article/list/query?type=1&catalogId=48&pageNo=1&pageSize=5&_={}"
+FAST = "https://www.binance.com/bapi/composite/v1/public/cms/article/list/query?type=1&catalogId=48&pageNo=1&pageSize=5"
 FAST_POLL = float(os.environ.get("LISTBOT_FAST", "2"))        # seconds between quick looks at the feed
 FAST_HOLD = 300                                                # fast trade: buy at once, sell after 5 minutes
 ORDER_MS = 300                                                 # time an order would need to reach the exchange
@@ -19,7 +19,8 @@ FAPI = "https://fapi.binance.com/fapi/v1"
 DELAY_MIN, HOLD_MIN, STOP, FRAC = 60, 4320, 0.25, 0.10
 COST = 0.0005 + 0.001
 START_CASH = 1000.0
-H = {"User-Agent": "Mozilla/5.0 (darwin-brains paper bot)", "Accept": "application/json"}
+H = {"User-Agent": "Mozilla/5.0 (darwin-brains paper bot)", "Accept": "application/json",
+     "Cache-Control": "no-cache", "Pragma": "no-cache"}   # ask caches for the newest copy (extra URL params give HTTP 400)
 
 SKIP = re.compile(r"delist|remov|postpone|resume|monitoring|pre-market|bstocks|tokenized|"
                   r"fiat|concluded|copy trading|options|deliver|quarterly|\bon earn\b|vip loan|\bconvert\b|margin\b", re.I)
@@ -234,7 +235,7 @@ def main():
     while True:
         try:
             now = time.time() * 1000
-            bot.fast(articles(FAST.format(int(now))), now)      # cache-busting: see the newest version
+            bot.fast(articles(FAST), now)
             errors, pause = 0, FAST_POLL
         except Exception as e:                                      # too many requests or a hiccup: slow down
             errors += 1
