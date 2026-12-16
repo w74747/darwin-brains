@@ -185,7 +185,13 @@ def existing(tag):
 def upload(tag, df, name):
     path = os.path.join(WORK, name)
     df.to_parquet(path, compression="zstd", index=False)
-    gh("release", "upload", tag, path, "--clobber", "-R", REPO)
+    for k in range(5):                                      # uploads sometimes fail for a moment: retry
+        if subprocess.run(["gh", "release", "upload", tag, path, "--clobber", "-R", REPO],
+                          capture_output=True).returncode == 0:
+            break
+        time.sleep(10 * (k + 1))
+    else:
+        raise RuntimeError(f"upload of {name} failed 5 times")
     size = os.path.getsize(path)
     os.remove(path)
     return size
