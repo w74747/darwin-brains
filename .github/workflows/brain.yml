@@ -1,19 +1,16 @@
 # Features from the market memory (20 shards) and the learning brain (scan/features.py, scan/brain.py).
-# Run by hand after the memory is complete. No secrets used.
+# Started by a push to branch claude/brain-run after the memory is complete. No secrets used.
 name: brain
 on:
   workflow_dispatch:
-    inputs:
-      skip_features:
-        description: "reuse the feature files already published"
-        default: "false"
+  push:
+    branches: [claude/brain-run]          # push to this branch to start a run
 permissions:
   contents: write
 env:
   GH_TOKEN: ${{ github.token }}
 jobs:
   features:
-    if: ${{ github.event.inputs.skip_features != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 360
     strategy:

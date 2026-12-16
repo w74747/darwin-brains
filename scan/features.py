@@ -126,13 +126,17 @@ def coin_rows(sym, spot, met, fund, ev):
 
 
 def fetch(tag, name, dest):
+    """direct download (public repo: no API calls, so no hourly API limit)"""
     p = os.path.join(dest, tag, name)
     if os.path.exists(p):
         return p
     os.makedirs(os.path.dirname(p), exist_ok=True)
-    r = subprocess.run(["gh", "release", "download", tag, "-p", name, "-D", os.path.dirname(p), "-R", MEM.REPO,
-                        "--clobber"], capture_output=True)
-    return p if r.returncode == 0 and os.path.exists(p) else None
+    raw = MEM.get(f"https://github.com/{MEM.REPO}/releases/download/{tag}/{name}")
+    if not raw:
+        return None
+    with open(p, "wb") as fh:
+        fh.write(raw)
+    return p
 
 
 def main():

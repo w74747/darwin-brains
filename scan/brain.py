@@ -35,8 +35,10 @@ H_MS = {k: v * 60_000 for k, v in TGT.items()}
 
 def load():
     os.makedirs(WORK, exist_ok=True)
-    subprocess.run(["gh", "release", "download", "memory-features", "-p", "feat_*.parquet", "-D", WORK,
-                    "-R", MEM.REPO, "--clobber"], check=True)
+    from features import fetch
+    for name in sorted(MEM.existing("memory-features")):
+        if name.startswith("feat_"):
+            os.replace(fetch("memory-features", name, WORK), os.path.join(WORK, name))
     parts = [pd.read_parquet(os.path.join(WORK, f)) for f in sorted(os.listdir(WORK)) if f.startswith("feat_")]
     df = pd.concat(parts, ignore_index=True)
     df["sym"] = df.sym.astype(str)
