@@ -169,8 +169,9 @@ def gh(*args, check=True):
 
 def ensure_tag(tag):
     if subprocess.run(["gh", "release", "view", tag, "-R", REPO], capture_output=True).returncode:
-        gh("release", "create", tag, "-R", REPO, "--title", tag, "--notes",
-           "Market memory (darwin-brains): parquet files built by scan/memory.py / scan/features.py.")
+        gh("release", "create", tag, "-R", REPO, "--title", tag, "--notes",       # parallel jobs may race:
+           "Market memory (darwin-brains): parquet files built by scan/memory.py / scan/features.py.",
+           check=False)                                                          # one of them wins
 
 
 def ensure_releases():

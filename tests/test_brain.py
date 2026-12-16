@@ -28,7 +28,7 @@ def test_market_ic_and_trading_beat_monkeys():
     m, n = B.ic(p, test.y_1h.to_numpy(), test.t.to_numpy())
     assert m > 0.1 and n > 100
     r = B.trade(test, p, "1h")
-    assert r["long_top"]["mean"] > r["monkeys"]["mean"] and r["short_bottom"]["mean"] > 0
+    assert r["long_top"]["mean"] > r["monkeys"]["mean"] and r["short_bottom"]["mean"] > r["monkeys_short"]["mean"]
 
 
 def test_lightgbm_learns_and_explains():

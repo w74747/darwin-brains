@@ -77,19 +77,26 @@ def trade(test, pred, hz, k=K, rng=None):
     step = max(H_MS[hz], 3_600_000)
     t0 = d.t.min()
     d = d[((d.t - t0) % step) == 0]
-    lo, sh, mo = [], [], []
+    lo, sh, mo, ms = [], [], [], []
+    has_perp = "oi_log" in d.columns
     for _, g in d.groupby("t"):
         if len(g) < 4 * k:
             continue
         g = g.sort_values("p")
         y = np.expm1(g[f"y_{hz}"].to_numpy())
         lo.append(np.mean((1 + y[-k:]) * (1 - COST_LONG) / (1 + COST_LONG) - 1))
-        sh.append(np.mean((1 - y[:k]) * (1 - COST_SHORT) / (1 + COST_SHORT) - 1))
         pick = rng.choice(len(y), k, replace=False)
         mo.append(np.mean((1 + y[pick]) * (1 - COST_LONG) / (1 + COST_LONG) - 1))
+        gs = g[g.oi_log.notna()] if has_perp else g                     # only coins that can be shorted
+        if len(gs) >= 4 * k:
+            ys = np.expm1(gs[f"y_{hz}"].to_numpy())
+            fund = gs["fund"].fillna(0).to_numpy() * (TGT[hz] / 480) if "fund" in gs else 0 * ys
+            s = (1 - ys) * (1 - COST_SHORT) / (1 + COST_SHORT) - 1 + fund   # a short receives positive funding
+            sh.append(np.mean(s[:k]))
+            ms.append(np.mean(s[rng.choice(len(s), k, replace=False)]))
     f = lambda a: dict(n=len(a), mean=float(np.mean(a)) if a else None, median=float(np.median(a)) if a else None,
                        win=float(np.mean(np.array(a) > 0)) if a else None)
-    return dict(long_top=f(lo), short_bottom=f(sh), monkeys=f(mo))
+    return dict(long_top=f(lo), short_bottom=f(sh), monkeys=f(mo), monkeys_short=f(ms))
 
 
 def explain(model, X, cols, n=15):
