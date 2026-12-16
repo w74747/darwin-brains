@@ -167,6 +167,12 @@ def gh(*args, check=True):
     return subprocess.run(["gh", *args], capture_output=True, text=True, check=check).stdout
 
 
+def ensure_tag(tag):
+    if subprocess.run(["gh", "release", "view", tag, "-R", REPO], capture_output=True).returncode:
+        gh("release", "create", tag, "-R", REPO, "--title", tag, "--notes",
+           "Market memory (darwin-brains): parquet files built by scan/memory.py / scan/features.py.")
+
+
 def ensure_releases():
     for tag in REL.values():
         if subprocess.run(["gh", "release", "view", tag, "-R", REPO], capture_output=True).returncode:
@@ -186,9 +192,11 @@ def upload(tag, df, name):
     path = os.path.join(WORK, name)
     df.to_parquet(path, compression="zstd", index=False)
     for k in range(5):                                      # uploads sometimes fail for a moment: retry
-        if subprocess.run(["gh", "release", "upload", tag, path, "--clobber", "-R", REPO],
-                          capture_output=True).returncode == 0:
+        r = subprocess.run(["gh", "release", "upload", tag, path, "--clobber", "-R", REPO], capture_output=True,
+                           text=True)
+        if r.returncode == 0:
             break
+        print(f"upload {name} failed ({os.path.getsize(path) / 1e6:.0f}MB): {r.stderr.strip()[:300]}", flush=True)
         time.sleep(10 * (k + 1))
     else:
         raise RuntimeError(f"upload of {name} failed 5 times")
