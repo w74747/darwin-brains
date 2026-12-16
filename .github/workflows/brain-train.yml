@@ -1,0 +1,33 @@
+# Features from the market memory (20 shards) and the learning brain (scan/features.py, scan/brain.py).
+# Started by a push to branch claude/brain-run after the memory is complete. No secrets used.
+name: brain-train
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/brain-train]        # training only, on the published features
+permissions:
+  contents: write
+env:
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q numpy pandas pyarrow lightgbm
+      - run: python -u scan/brain.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: brain-results, path: scan/results_brain}
+      - name: publish to branch brain-results
+        if: always()
+        run: |
+          [ -f scan/results_brain/report.json ] || { echo "no report"; exit 0; }
+          mkdir -p /tmp/out && cp -r scan/results_brain /tmp/out/results
+          cd /tmp/out && git init -q -b brain-results
+          git config user.name "darwin-brains brain" && git config user.email "w74747@users.noreply.github.com"
+          git add results && git commit -q -m "brain $(date -u +%F)"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" brain-results

@@ -70,6 +70,9 @@ def ic(pred, y, t):
     return float(s.mean()), int(len(s))
 
 
+SERIES = {}                                                      # per-moment results (portfolio simulation)
+
+
 def trade(test, pred, hz, k=K, rng=None):
     """long top-k / short bottom-k at moments spaced by the horizon; monkeys = random k coins"""
     rng = rng or np.random.default_rng(0)
@@ -94,6 +97,9 @@ def trade(test, pred, hz, k=K, rng=None):
             s = (1 - ys) * (1 - COST_SHORT) / (1 + COST_SHORT) - 1 + fund   # a short receives positive funding
             sh.append(np.mean(s[:k]))
             ms.append(np.mean(s[rng.choice(len(s), k, replace=False)]))
+            SERIES.setdefault(hz, []).append(dict(t=int(g.t.iloc[0]), short=sh[-1], monkey_short=ms[-1],
+                                                  long=lo[-1], monkey=mo[-1],
+                                                  shorted=",".join(gs.sym.iloc[:k])))
     f = lambda a: dict(n=len(a), mean=float(np.mean(a)) if a else None, median=float(np.median(a)) if a else None,
                        win=float(np.mean(np.array(a) > 0)) if a else None)
     return dict(long_top=f(lo), short_bottom=f(sh), monkeys=f(mo), monkeys_short=f(ms))
@@ -153,6 +159,8 @@ def main():
         imp_all += [dict(horizon=hz, **e) for e in r["explain"]]
         json.dump(rep, open(f"{OUT}/report.json", "w"), indent=1, default=float)
     pd.DataFrame(imp_all).to_csv(f"{OUT}/importance.csv", index=False)
+    for hz, rows in SERIES.items():
+        pd.DataFrame(rows).to_csv(f"{OUT}/series_{hz}.csv", index=False)
     json.dump(rep, open(f"{OUT}/report.json", "w"), indent=1, default=float)
 
 
