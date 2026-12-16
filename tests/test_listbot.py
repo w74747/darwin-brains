@@ -49,3 +49,21 @@ def test_bot_flow_entry_stop_and_time_exit(tmp_path):
     assert last["reason"] == "انتهت 3 أيام" and last["ret"] > 0.15
     reloaded = LB.Bot(str(tmp_path / "s.json"), api=api)
     assert "الحساب" in reloaded.status() and len(reloaded.s["closed"]) == 3
+
+
+def test_fast_latency_and_fast_trade(tmp_path):
+    api, clock, msgs = FakeAPI(), [10 * H], []
+    api.first_trade_after = lambda sym, t: ((110.0, t + 50) if t < 10 * H + 100_000 else (120.0, t)) \
+        if t >= 10 * H else (100.0, t)
+    bot = LB.Bot(str(tmp_path / "s.json"), send=msgs.append, now=lambda: clock[0], api=api)
+    bot.step()
+    bot.fast(api.arts, clock[0])                                   # first quick look: history only
+    assert "latency" not in bot.s
+    arts = [(9, "Binance Will List Fast (FST)", 10 * H - 1500)] + api.arts
+    bot.fast(arts, 10 * H)
+    assert bot.s["latency"] == [1.5] and bot.s["fast_pending"][0]["sym"] == "FSTUSDT"
+    clock[0] = 10 * H + 8 * 60_000
+    bot.step(arts)
+    fc = bot.s["fast_closed"][0]
+    assert abs(fc["gone"] - 0.10) < 1e-12 and fc["ret"] > 0.08     # 110 -> 120 minus costs
+    assert "⚡" in msgs[-1] and "سرعتنا" in bot.status()
