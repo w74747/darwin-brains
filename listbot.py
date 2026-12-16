@@ -11,7 +11,7 @@ import json, os, re, sys, time, urllib.request
 from datetime import datetime, timezone
 
 FEED = "https://www.binance.com/bapi/composite/v1/public/cms/article/list/query?type=1&catalogId=48&pageNo=1&pageSize=20"
-FAST = "https://www.binance.com/bapi/composite/v1/public/cms/article/list/query?type=1&catalogId=48&pageNo=1&pageSize=5"
+FAST = FEED                                                    # same query as the minute check (known to work)
 FAST_POLL = float(os.environ.get("LISTBOT_FAST", "2"))        # seconds between quick looks at the feed
 FAST_HOLD = 300                                                # fast trade: buy at once, sell after 5 minutes
 ORDER_MS = 300                                                 # time an order would need to reach the exchange
