@@ -84,6 +84,13 @@ Commands: `download | evolve [--final] | test | paper | auto | pod`.
   every TOUR_DAYS (7) the last living brain dies until one champion is left. State in
   $STATE/reports/tournament/ (group_*.json, dead.json, tournament.json). New brains in the repo join
   automatically with a fresh $1,000. Daily report 20:00 Muscat, /status = leaderboard.
+- `brainbot.py` (Railway, subprocess of `tournament`, BRAINBOT=0 disables): paper-trades the learning brain's
+  daily rule with fake $1,000: 00:00 UTC short the 5 lowest-predicted USDT perps (spot volume >= $500k/day),
+  20% of the account, "hot" coins (up > 20% in 1d) a quarter stake, fixed stop +50%, fee+slippage 0.1%/side,
+  funding. Model = brains/brain_1d.txt (LightGBM 1d, design 2022-01 -> 2025-06, the exact brain that sat the
+  exam: 14 trees), predicted in pure numpy (`Trees`, tested equal to LightGBM). Features via scan/features.py
+  from a 32-day 1-minute spot cache on the volume ($STATE/reports/brainbot/spot1m) + futures metrics/funding
+  fetched 23:45 UTC + Binance announcements. State: $STATE/reports/brainbot/state.json; /status line.
 - Telegram (optional): `TELEGRAM_BOT_TOKEN`; first chat to send /start becomes owner (saved in
   reports/telegram_owner.json) or `TELEGRAM_CHAT_ID`. /status replies with the latest status.
 - Outputs in `$STATE_DIR`: brains/*.npy, reports/evo/log.csv, reports/test_last_6m.txt,

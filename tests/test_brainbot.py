@@ -1,0 +1,51 @@
+import os, sys
+import numpy as np
+import pandas as pd
+
+ROOT = os.path.join(os.path.dirname(__file__), "..")
+sys.path.insert(0, ROOT)
+import brainbot as BB
+
+MIN, DAY = 60_000, 86_400_000
+
+
+def test_numpy_trees_match_lightgbm():
+    """the bot's numpy model gives exactly what LightGBM gave on exam rows (saved by the training run)"""
+    t = BB.Trees(os.path.join(ROOT, "brains", "brain_1d.txt"))
+    d = pd.read_csv(os.path.join(ROOT, "tests", "data", "brain_1d_check.csv"))
+    p = t.predict(d[t.names].to_numpy(float))
+    assert np.allclose(p, d.pred, atol=1e-9)
+
+
+def test_features_from_a_32_day_cache_equal_the_full_history():
+    """features need at most 30 days back: a 32-day cache gives the same numbers as the whole memory"""
+    import features as F
+    rng = np.random.default_rng(0)
+    n = 60 * 1440
+    t = np.arange(n, dtype=np.int64) * MIN
+    c = 10 * np.exp(np.cumsum(rng.normal(0, 0.002, n)))
+    spot = pd.DataFrame(dict(t=t, h=c * 1.001, l=c * 0.999, c=c, qv=rng.random(n) * 1e4, n=rng.integers(1, 50, n),
+                             tbq=rng.random(n) * 5e3))
+    ev = pd.DataFrame(dict(t=[int(t[100])], kind=["news"], tickers=["ABC"]))
+    T = int(t[-1]) + MIN
+    full = F.coin_rows("ABCUSDT", spot, None, None, ev)
+    part = F.coin_rows("ABCUSDT", spot[spot.t >= T - BB.KEEP].reset_index(drop=True), None, None, ev)
+    a, b = full[full.t == T].iloc[0], part[part.t == T].iloc[0]
+    for col in full.columns:
+        if col in ("t", "sym", "age_d") or col.startswith("y_"):
+            continue
+        assert np.isclose(float(a[col]), float(b[col]), rtol=1e-4, equal_nan=True), col
+
+
+def test_short_accounting_stop_and_funding(tmp_path, monkeypatch):
+    monkeypatch.setattr(BB, "funding_between", lambda perp, a, b: 0.001)
+    bot = BB.Bot(str(tmp_path / "s.json"))
+    bot.s["cash"] = 1000 - 40
+    bot.s["open"] = [dict(sym="AUSDT", perp="AUSDT", entry=10.0, t=0, stake=40.0, hot=False)]
+    monkeypatch.setattr(BB, "high_since", lambda perp, t0: 16.0)       # +60%: the 50% stop fires
+    bot.check_stops()
+    assert bot.s["open"] == []
+    r = bot.s["closed"][0]["ret"]
+    assert np.isclose(r, (2 - 1.5) * (1 - BB.COST) / (1 + BB.COST) - 1 + 0.001)
+    assert np.isclose(bot.s["cash"], 1000 + 40 * r)
+    assert "عقل البيع اليومي" in bot.status()
