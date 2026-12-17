@@ -47,7 +47,7 @@ def load():
 
 def market(df):
     """market-wide features at every hour (known at that moment)"""
-    btc = df[df.sym == "BTC"][["t", "r_1h", "r_1d", "r_1w"]].rename(
+    btc = df[df.sym == "BTCUSDT"][["t", "r_1h", "r_1d", "r_1w"]].rename(        # symbols keep their USDT suffix
         columns={"r_1h": "btc_1h", "r_1d": "btc_1d", "r_1w": "btc_1w"})
     g = df.groupby("t")
     mk = pd.DataFrame({"breadth_1d": g.r_1d.apply(lambda r: float((r > 0).mean())),
@@ -73,10 +73,12 @@ def ic(pred, y, t):
 SERIES = {}                                                      # per-moment results (portfolio simulation)
 
 
-def trade(test, pred, hz, k=K, rng=None):
+def trade(test, pred, hz, k=K, rng=None, danger=None, crowd_q=None, tag=None):
     """long top-k / short bottom-k at moments spaced by the horizon; monkeys = random k coins"""
     rng = rng or np.random.default_rng(0)
     d = test.assign(p=pred).dropna(subset=["p", f"y_{hz}"])
+    if danger is not None:
+        d = d.assign(danger=danger.reindex(d.index).to_numpy())
     step = max(H_MS[hz], 3_600_000)
     t0 = d.t.min()
     d = d[((d.t - t0) % step) == 0]
@@ -91,13 +93,17 @@ def trade(test, pred, hz, k=K, rng=None):
         pick = rng.choice(len(y), k, replace=False)
         mo.append(np.mean((1 + y[pick]) * (1 - COST_LONG) / (1 + COST_LONG) - 1))
         gs = g[g.oi_log.notna()] if has_perp else g                     # only coins that can be shorted
+        if danger is not None:                                          # the guard: skip coins likely to pump
+            gs = gs.loc[gs.danger.rank(method="first") <= int(0.7 * len(gs))] if len(gs) >= 10 else gs
+        if crowd_q is not None and "ls_acc" in gs:                      # skip coins most people already short
+            gs = gs[~(gs.ls_acc <= crowd_q)]
         if len(gs) >= 4 * k:
             ys = np.expm1(gs[f"y_{hz}"].to_numpy())
             fund = gs["fund"].fillna(0).to_numpy() * (TGT[hz] / 480) if "fund" in gs else 0 * ys
             s = (1 - ys) * (1 - COST_SHORT) / (1 + COST_SHORT) - 1 + fund   # a short receives positive funding
             sh.append(np.mean(s[:k]))
             ms.append(np.mean(s[rng.choice(len(s), k, replace=False)]))
-            SERIES.setdefault(hz, []).append(dict(t=int(g.t.iloc[0]), short=sh[-1], monkey_short=ms[-1],
+            SERIES.setdefault(tag or hz, []).append(dict(t=int(g.t.iloc[0]), short=sh[-1], monkey_short=ms[-1],
                                                   long=lo[-1], monkey=mo[-1],
                                                   shorted=",".join(gs.sym.iloc[:k])))
     f = lambda a: dict(n=len(a), mean=float(np.mean(a)) if a else None, median=float(np.median(a)) if a else None,
@@ -154,6 +160,22 @@ def main():
                  ic_valid=ic(p_va, va[y].to_numpy(), va.t.to_numpy()),
                  ic_exam=ic(p_te, test[y].to_numpy(), test.t.to_numpy()),
                  exam_trading=trade(test, p_te, hz), explain=explain(m, des[cols], cols))
+        if hz in ("1h", "4h", "1d"):                                    # the guard brain for shorts
+            jump = np.log(1.05) if hz != "1h" else np.log(1.03)
+            gd = lgb.train(dict(objective="binary", learning_rate=0.05, num_leaves=63, min_data_in_leaf=500,
+                                feature_fraction=0.8, bagging_fraction=0.7, bagging_freq=1, verbose=-1,
+                                num_threads=os.cpu_count(), is_unbalance=True),
+                           lgb.Dataset(tr[cols], (tr[y] > jump).astype(int)), 2000,
+                           valid_sets=[lgb.Dataset(va[cols], (va[y] > jump).astype(int))],
+                           callbacks=[lgb.early_stopping(100, verbose=False)])
+            dz = pd.Series(gd.predict(test[cols]), index=test.index)
+            crowd = float(des.ls_acc.quantile(0.2)) if "ls_acc" in des else None
+            hit = (test[y] > jump)
+            top = dz >= dz.quantile(0.8)
+            r["guard"] = dict(jump=float(np.expm1(jump)), pump_rate=float(hit.mean()),
+                              pump_rate_flagged=float(hit[top].mean()), pump_rate_rest=float(hit[~top].mean()),
+                              explain=explain(gd, des[cols], cols, n=10))
+            r["exam_trading_guarded"] = trade(test, p_te, hz, danger=dz, crowd_q=crowd, tag=f"{hz}_guarded")
         rep["horizons"][hz] = r
         print(hz, json.dumps({k: v for k, v in r.items() if k != "explain"}), flush=True)
         imp_all += [dict(horizon=hz, **e) for e in r["explain"]]

@@ -10,7 +10,7 @@ def fake(n_coins=30, hours=24 * 60, seed=0):
     t0 = B.SPLIT - 40 * 86_400_000
     rows = []
     for k in range(n_coins):
-        sym = "BTC" if k == 0 else f"C{k}"
+        sym = "BTCUSDT" if k == 0 else f"C{k}"
         x = rng.normal(0, 1, hours)
         d = dict(t=t0 + np.arange(hours) * 3_600_000, sym=sym, r_1h=x * 0.01, r_1d=rng.normal(0, .02, hours),
                  r_1w=rng.normal(0, .05, hours), vx_1h_1w=rng.uniform(.5, 2, hours), liq_1d=np.full(hours, 15.0))
@@ -38,3 +38,14 @@ def test_lightgbm_learns_and_explains():
     m = lgb.train(dict(objective="l2", verbose=-1, num_leaves=7), lgb.Dataset(df[cols], df.y_1h), 30)
     e = B.explain(m, df[cols], cols, n=3)
     assert e[0]["factor"] == "r_1h" and e[0]["when_high"] > 0 > e[0]["when_low"]
+
+
+def test_guard_filters_dangerous_coins():
+    df = B.market(fake())
+    test = df[df.t >= B.SPLIT].copy()
+    test["oi_log"] = 1.0; test["ls_acc"] = 1.0
+    p = test.r_1h.to_numpy()
+    danger = pd.Series(np.where(test.sym == "C1", 1.0, 0.0), index=test.index)   # C1 always dangerous
+    B.SERIES.clear()
+    B.trade(test, -p, "1h", danger=danger, tag="g")
+    assert all("C1" not in s["shorted"].split(",") for s in B.SERIES["g"])
