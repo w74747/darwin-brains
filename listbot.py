@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 
 FEED = "https://www.binance.com/bapi/composite/v1/public/cms/article/list/query?type=1&catalogId=48&pageNo=1&pageSize=20"
 FAST = FEED                                                    # same query as the minute check (known to work)
-FAST_POLL = float(os.environ.get("LISTBOT_FAST", "2"))        # seconds between quick looks at the feed
+FAST_POLL = float(os.environ.get("LISTBOT_FAST", "8"))        # seconds between looks (2 s got HTTP 429 from Binance)
 FAST_HOLD = 300                                                # fast trade: buy at once, sell after 5 minutes
 ORDER_MS = 300                                                 # time an order would need to reach the exchange
 FAPI = "https://fapi.binance.com/fapi/v1"
@@ -230,22 +230,25 @@ def fmt(t_ms):
 def main():
     import evo
     bot = Bot(os.path.join(evo.REPORTS, "listbot", "state.json"), send=lambda t: evo.tg(t, status=False))
-    print(f"listing paper bot: quick look every {FAST_POLL:g}s, trades checked every minute", flush=True)
-    last_step, pause, errors = 0.0, FAST_POLL, 0
+    print(f"listing paper bot: one look at the feed every {FAST_POLL:g}s, trades checked every minute", flush=True)
+    last_step, pause, errors, arts = 0.0, FAST_POLL, 0, None
     while True:
         try:
             now = time.time() * 1000
-            bot.fast(articles(FAST), now)
+            arts = articles(FAST)                                   # ONE request serves both checks
+            bot.fast(arts, now)
             errors, pause = 0, FAST_POLL
-        except Exception as e:                                      # too many requests or a hiccup: slow down
+        except Exception as e:
             errors += 1
-            pause = min(60.0, FAST_POLL * 2 ** min(errors, 5))
-            if errors in (1, 5, 20):
-                print(f"listbot quick look error ({errors}x, next in {pause:.0f}s):", e, flush=True)
-        if time.time() - last_step >= 60:
+            arts = None
+            too_many = "429" in str(e) or "418" in str(e)          # Binance says: slow down
+            pause = 300.0 if too_many else min(60.0, FAST_POLL * 2 ** min(errors, 5))
+            if errors in (1, 5, 20) or too_many:
+                print(f"listbot look error ({errors}x, next in {pause:.0f}s):", e, flush=True)
+        if arts is not None and time.time() - last_step >= 60:
             last_step = time.time()
             try:
-                bot.step()
+                bot.step(arts)
             except Exception as e:                                  # network hiccups: try again next minute
                 print("listbot error:", e, flush=True)
         time.sleep(pause)
