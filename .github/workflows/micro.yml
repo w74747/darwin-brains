@@ -9,7 +9,7 @@ permissions:
   contents: write
 env:
   GH_TOKEN: ${{ github.token }}
-  ONLY: BTCUSDT,DOGEUSDT,ZECUSDT     # first run: measure speed on 3 coins; empty = all perpetuals
+  ONLY: ""                           # empty = all perpetuals
 jobs:
   build:
     runs-on: ubuntu-latest
