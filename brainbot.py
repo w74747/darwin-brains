@@ -380,9 +380,29 @@ class Bot:
         self.s["liq"] = {s: float(np.expm1(v)) for s, v in zip(df.sym, df.liq_1d)}
         return df
 
+    def model(self):
+        """the newest walk-forward brain (release brain-live, re-trained weekly) if it passed its exam,
+        else the brain that sat the original exam (brains/brain_1d.txt)"""
+        base = "https://github.com/w74747/darwin-brains/releases/download/brain-live"
+        try:
+            with urllib.request.urlopen(f"{base}/live_1d.json", timeout=30) as r:
+                info = json.loads(r.read())
+            if info.get("passed"):
+                p = os.path.join(DIR, f"live_1d_{info['trained_until']}.txt")
+                if not os.path.exists(p):
+                    with urllib.request.urlopen(f"{base}/live_1d.txt", timeout=60) as r:
+                        raw = r.read()
+                    open(p + ".tmp", "wb").write(raw)
+                    os.replace(p + ".tmp", p)
+                return Trees(p), f"live {info['trained_until']}"
+        except Exception as e:
+            if not isinstance(e, urllib.error.HTTPError):
+                self.note(f"live brain not loaded ({e!r}); using the exam brain")
+        return Trees(MODEL), "exam 2025-06"
+
     def decide(self, T):
         import brain as B
-        model = Trees(MODEL)
+        model, version = self.model()
         df = B.market(self.features(T))
         for c in model.names:
             if c not in df:
@@ -390,7 +410,7 @@ class Bot:
         df = df[np.expm1(df.liq_1d.astype(float)) >= MIN_LIQ]
         df = df.assign(pred=model.predict(df[model.names].to_numpy(float)))
         shortable = df[df.oi_log.notna() & df.perp.notna()].sort_values("pred")
-        self.note(f"{len(df)} coins scored, {len(shortable)} shortable")
+        self.note(f"{len(df)} coins scored by brain {version}, {len(shortable)} shortable")
         now = int(time.time() * 1000)
         prices = {p["perp"]: price(p["perp"]) for p in self.s["open"]}
         for p in self.s["open"]:                           # close yesterday's shorts
@@ -409,7 +429,7 @@ class Bot:
                                        pred=float(r.pred), r_1d=float(r.r_1d)))
             picks.append(f"{r.perp}{' (hot)' if hot else ''}")
         self.s["last_decision"] = T
-        self.s.setdefault("days", []).append(dict(T=T, equity=self.equity(), picks=picks))
+        self.s.setdefault("days", []).append(dict(T=T, equity=self.equity(), picks=picks, brain=version))
         self.note(f"day {pd.Timestamp(T, unit='ms').date()}: short {', '.join(picks) or 'nothing'}")
         self.save()
 

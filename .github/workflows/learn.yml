@@ -1,0 +1,82 @@
+# Continuous learning, every week: new days -> memory deltas -> features -> walk-forward brain.
+# The brain is examined on the last 90 days it did not learn; only if it beats random shorts there it
+# re-learns everything and is published as release "brain-live" (the paper bot picks it up). No secrets.
+name: learn
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 2 * * 0"          # Sundays 02:17 UTC
+permissions:
+  contents: write
+env:
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  delta:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q numpy pandas pyarrow
+      - run: python -u scan/update.py delta --shard ${{ matrix.shard }} --of 10
+  mark:
+    needs: delta
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q numpy pandas pyarrow
+      - run: python -u scan/update.py events
+      - run: python -u scan/update.py mark
+  features:
+    needs: mark
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q numpy pandas pyarrow
+      - run: python -u scan/features.py --shard ${{ matrix.shard }} --of 20
+  train:
+    needs: features
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q numpy pandas pyarrow lightgbm
+      - name: walk-forward brain (exam = last 90 days)
+        run: |
+          export BRAIN_SPLIT=$(date -u -d "90 days ago" +%F) BRAIN_VALID=$(date -u -d "270 days ago" +%F)
+          BRAIN_HZ=1d BRAIN_GUARD=0 BRAIN_FINAL=1 BRAIN_DROP=fbuy_,whale_,burst_,maxtrade_,active_,fut_,book_ \
+            BRAIN_OUT=out python -u scan/brain.py
+      - name: publish (only a brain that passed)
+        run: |
+          python - <<'PY'
+          import json, subprocess
+          info = json.load(open("out/live_1d.json"))
+          print(json.dumps({k: v for k, v in info.items() if k != "cols"}, indent=1))
+          R = "${{ github.repository }}"
+          if subprocess.run(["gh", "release", "view", "brain-live", "-R", R], capture_output=True).returncode:
+              subprocess.run(["gh", "release", "create", "brain-live", "-R", R, "--title", "brain-live",
+                              "--notes", "Walk-forward daily brain for the paper bot (scan/brain.py, BRAIN_FINAL)."])
+          files = ["out/live_1d.json"] + (["out/live_1d.txt"] if info["passed"] else [])
+          if info["passed"]:
+              subprocess.run(["gh", "release", "upload", "brain-live", *files[::-1], "--clobber", "-R", R], check=True)
+          else:
+              print("exam failed: the bot keeps its current brain")
+          PY
