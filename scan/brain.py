@@ -31,6 +31,9 @@ K = int(os.environ.get("BRAIN_K", "5"))
 MAX_ROWS = int(os.environ.get("BRAIN_MAX_ROWS", "6000000"))
 COST_LONG, COST_SHORT = 0.001 + 0.0005, 0.0005 + 0.0005            # per side: fee + slippage
 H_MS = {k: v * 60_000 for k, v in TGT.items()}
+HZ = [h for h in os.environ.get("BRAIN_HZ", ",".join(TGT)).split(",") if h]   # horizons to train
+SAVE = os.environ.get("BRAIN_SAVE", "0") == "1"                     # keep the trained model (paper bot)
+GUARD = os.environ.get("BRAIN_GUARD", "1") == "1"
 
 
 def load():
@@ -138,7 +141,7 @@ def main():
                exam=f"{pd.Timestamp(SPLIT, unit='ms').date()} -> {pd.Timestamp(df.t.max(), unit='ms').date()}",
                horizons={})
     imp_all = []
-    for hz in TGT:
+    for hz in HZ:
         y = f"y_{hz}"
         des = df[(df.t + H_MS[hz] < SPLIT) & df[y].notna()]
         test = df[(df.t >= SPLIT)]
@@ -160,7 +163,14 @@ def main():
                  ic_valid=ic(p_va, va[y].to_numpy(), va.t.to_numpy()),
                  ic_exam=ic(p_te, test[y].to_numpy(), test.t.to_numpy()),
                  exam_trading=trade(test, p_te, hz), explain=explain(m, des[cols], cols))
-        if hz in ("1h", "4h", "1d"):                                    # the guard brain for shorts
+        if SAVE:                                                        # the exact brain that sat the exam
+            m.save_model(f"{OUT}/model_{hz}.txt", num_iteration=m.best_iteration)
+            json.dump(dict(cols=cols, horizon=hz, design_until=str(pd.Timestamp(SPLIT, unit="ms").date()),
+                           trees=int(m.best_iteration), min_liq=MIN_LIQ),
+                      open(f"{OUT}/model_{hz}.json", "w"), indent=1)
+            p_chk = m.predict(test[cols].head(2000), num_iteration=m.best_iteration)
+            test.head(2000).assign(pred=p_chk).to_parquet(f"{OUT}/model_{hz}_check.parquet")
+        if GUARD and hz in ("1h", "4h", "1d"):                          # the guard brain for shorts
             jump = np.log(1.05) if hz != "1h" else np.log(1.03)
             gd = lgb.train(dict(objective="binary", learning_rate=0.05, num_leaves=63, min_data_in_leaf=500,
                                 feature_fraction=0.8, bagging_fraction=0.7, bagging_freq=1, verbose=-1,
