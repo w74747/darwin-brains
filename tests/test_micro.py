@@ -44,3 +44,17 @@ def test_book_hours_last_snapshot_and_mean():
     row = r.iloc[0]
     assert r.index[0] == t0.value // 10**6 + H
     assert row.b1 == 10 and row.a1 == 50 and row.d1_mean == 105 and row.d1_min == 60 and row.a5 == 800
+
+
+def test_micro_factors_use_only_the_past():
+    import features as F
+    t = (np.arange(48) + 1) * H
+    rng = np.random.default_rng(1)
+    mi = pd.DataFrame(dict(t=t, tot=rng.random(48) * 1e6 + 1e5, buy=5e4, big_buy=1e4, big_sell=2e4, max1s=1e4,
+                           maxtrade=5e3, nsec=1000, b02=1, a02=1, b1=10, a1=10, b2=20, a2=20, b5=50, a5=40,
+                           d1_mean=20, d1_min=15))
+    a = F.micro_features(mi)
+    mi2 = mi.copy(); mi2.loc[40:, "tot"] *= 100                       # change the future
+    b = F.micro_features(mi2)
+    assert np.allclose(a.iloc[:40].fillna(0).to_numpy(), b.iloc[:40].fillna(0).to_numpy())
+    assert np.isclose(a.whale_net_1h.iloc[0], (1e4 - 2e4) / (mi.tot.iloc[0] + 1))
