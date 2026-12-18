@@ -43,7 +43,18 @@ def load():
     for name in sorted(MEM.existing("memory-features")):
         if name.startswith("feat_"):
             os.replace(fetch("memory-features", name, WORK), os.path.join(WORK, name))
-    parts = [pd.read_parquet(os.path.join(WORK, f)) for f in sorted(os.listdir(WORK)) if f.startswith("feat_")]
+    drop = tuple(x for x in os.environ.get("BRAIN_DROP", "").split(",") if x)
+    parts = []
+    for f in sorted(os.listdir(WORK)):
+        if not f.startswith("feat_"):
+            continue
+        p = pd.read_parquet(os.path.join(WORK, f))
+        if drop:                                    # left-out factors are never used: free their memory early
+            p = p.drop(columns=[c for c in p.columns if c.startswith(drop)])
+        for c in p.columns:                         # factors as float32 (targets y_* keep their precision)
+            if p[c].dtype == np.float64 and not c.startswith("y_"):
+                p[c] = p[c].astype(np.float32)
+        parts.append(p)
     df = pd.concat(parts, ignore_index=True)
     df["sym"] = df.sym.astype(str)
     return df
