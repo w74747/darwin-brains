@@ -134,6 +134,10 @@ def micro_features(mi):
     eps = 1.0
     full = pd.DataFrame({"t": np.arange(int(m.t.iloc[0]), int(m.t.iloc[-1]) + 3_600_000, 3_600_000, dtype=np.int64)})
     m = full.merge(m, on="t", how="left")                       # missing hours = no data (not zero trading)
+    for c in ("tot", "buy", "big_buy", "big_sell", "max1s", "maxtrade", "nsec", "b02", "a02", "b1", "a1", "b2", "a2",
+              "b5", "a5", "d1_mean", "d1_min"):
+        if c not in m:                                          # older book files lack some levels
+            m[c] = np.nan
     out = pd.DataFrame({"t": m.t})
     for k, w in (("1h", 1), ("4h", 4), ("1d", 24)):
         S = lambda c: m[c].rolling(w, min_periods=max(1, w // 2)).sum()
@@ -147,16 +151,15 @@ def micro_features(mi):
     out["maxtrade_1d"] = m.maxtrade.rolling(24, min_periods=12).max() / (tot1d + eps)
     out["active_1h"] = m.nsec / 3600
     out["fut_liq_1d"] = np.log1p(tot1d)
-    if "b1" in m:
-        d1 = m.b1 + m.a1
-        out["book_imb_02"] = (m.b02 - m.a02) / (m.b02 + m.a02 + eps)       # more waiting buyers (+) or sellers (-)
-        out["book_imb_1"] = (m.b1 - m.a1) / (d1 + eps)
-        out["book_imb_5"] = (m.b5 - m.a5) / (m.b5 + m.a5 + eps)
-        out["book_d1_log"] = np.log1p(d1)
-        out["book_pull_1h"] = m.d1_min / (m.d1_mean + eps)                 # liquidity pulled during the hour
-        out["book_chg_1d"] = np.log1p(d1) - np.log1p(d1.shift(24))
-        out["book_ask_thin"] = np.log1p(m.a1) - np.log1p(m.a5)            # few sellers near the price
-        out["book_vs_flow_1d"] = np.log1p(d1) - np.log1p(tot1d)           # thin book vs what trades
+    d1 = m.b1 + m.a1
+    out["book_imb_02"] = (m.b02 - m.a02) / (m.b02 + m.a02 + eps)       # more waiting buyers (+) or sellers (-)
+    out["book_imb_1"] = (m.b1 - m.a1) / (d1 + eps)
+    out["book_imb_5"] = (m.b5 - m.a5) / (m.b5 + m.a5 + eps)
+    out["book_d1_log"] = np.log1p(d1)
+    out["book_pull_1h"] = m.d1_min / (m.d1_mean + eps)                 # liquidity pulled during the hour
+    out["book_chg_1d"] = np.log1p(d1) - np.log1p(d1.shift(24))
+    out["book_ask_thin"] = np.log1p(m.a1) - np.log1p(m.a5)            # few sellers near the price
+    out["book_vs_flow_1d"] = np.log1p(d1) - np.log1p(tot1d)           # thin book vs what trades
     out = out.replace([np.inf, -np.inf], np.nan)
     return out[out.t.isin(mi.t.astype(np.int64))].reset_index(drop=True)
 
