@@ -1,0 +1,220 @@
+{
+ "rows": 10736667,
+ "coins": 647,
+ "factors": [
+  "r_1m",
+  "r_5m",
+  "r_15m",
+  "r_1h",
+  "r_4h",
+  "r_1d",
+  "r_1w",
+  "r_1M",
+  "vol_1h",
+  "vol_1d",
+  "vol_1w",
+  "liq_1h",
+  "liq_1d",
+  "vx_5m_1d",
+  "vx_1h_1w",
+  "vx_1d_1M",
+  "nx_1h_1w",
+  "size_1h_1w",
+  "buy_5m",
+  "buy_1h",
+  "buy_1d",
+  "buy_chg",
+  "hi_1d",
+  "lo_1d",
+  "hi_1w",
+  "lo_1w",
+  "hi_1M",
+  "lo_1M",
+  "age_d",
+  "oi_log",
+  "oi_chg_1h",
+  "oi_chg_4h",
+  "oi_chg_1d",
+  "top_ls_acc",
+  "top_ls_pos",
+  "ls_acc",
+  "taker_ls",
+  "oi_vs_liq",
+  "fund",
+  "fund_3d",
+  "fbuy_1h",
+  "whale_net_1h",
+  "whale_share_1h",
+  "fbuy_4h",
+  "whale_net_4h",
+  "whale_share_4h",
+  "fbuy_1d",
+  "whale_net_1d",
+  "whale_share_1d",
+  "burst_1h",
+  "burst_1d",
+  "maxtrade_1d",
+  "active_1h",
+  "fut_liq_1d",
+  "book_imb_02",
+  "book_imb_1",
+  "book_imb_5",
+  "book_d1_log",
+  "book_pull_1h",
+  "book_chg_1d",
+  "book_ask_thin",
+  "book_vs_flow_1d",
+  "fut_vs_spot_1d",
+  "ev_new_listing_h",
+  "ev_new_listing_7d",
+  "ev_delisting_h",
+  "ev_delisting_7d",
+  "ev_news_h",
+  "ev_news_7d",
+  "ev_activities_h",
+  "ev_activities_7d",
+  "ev_airdrop_h",
+  "ev_airdrop_7d",
+  "btc_1h",
+  "btc_1d",
+  "btc_1w",
+  "breadth_1d",
+  "mkt_vx",
+  "mkt_r_1d",
+  "rel_1d"
+ ],
+ "design": "2023-01-01 -> 2025-07-01",
+ "exam": "2025-07-01 -> 2026-12-16",
+ "horizons": {
+  "1d": {
+   "trees": 8,
+   "train_rows": 5486797,
+   "ic_valid": [
+    -0.008833357805969807,
+    4320
+   ],
+   "ic_exam": [
+    0.01211052125444996,
+    12769
+   ],
+   "exam_trading": {
+    "long_top": {
+     "n": 533,
+     "mean": -0.004552976693958044,
+     "median": -0.004604995250701904,
+     "win": 0.45778611632270166
+    },
+    "short_bottom": {
+     "n": 533,
+     "mean": 0.003592522582039237,
+     "median": 0.010388774797320366,
+     "win": 0.5872420262664165
+    },
+    "monkeys": {
+     "n": 533,
+     "mean": -0.005136250052601099,
+     "median": -0.006315350532531738,
+     "win": 0.4427767354596623
+    },
+    "monkeys_short": {
+     "n": 533,
+     "mean": 8.62781671457924e-05,
+     "median": 0.0011721616610884666,
+     "win": 0.5121951219512195
+    }
+   },
+   "explain": [
+    {
+     "factor": "age_d",
+     "share": 0.36781953704112486,
+     "when_high": -0.003041116579251527,
+     "when_low": -1.2417207909413799e-06
+    },
+    {
+     "factor": "btc_1w",
+     "share": 0.1616608225269195,
+     "when_high": 0.0006428907982215947,
+     "when_low": 0.0009363694340719066
+    },
+    {
+     "factor": "btc_1d",
+     "share": 0.14967618234202304,
+     "when_high": -0.0005800269555831278,
+     "when_low": 0.001352560206954741
+    },
+    {
+     "factor": "breadth_1d",
+     "share": 0.06510593634494588,
+     "when_high": 0.000266401954783336,
+     "when_low": -0.0004409728966834082
+    },
+    {
+     "factor": "mkt_r_1d",
+     "share": 0.04908097504634454,
+     "when_high": 3.948408978417221e-05,
+     "when_low": 0.0003433298005558953
+    },
+    {
+     "factor": "rel_1d",
+     "share": 0.039267769746273606,
+     "when_high": -0.000485170007871483,
+     "when_low": 0.00012446202672897457
+    },
+    {
+     "factor": "hi_1M",
+     "share": 0.024956656445688744,
+     "when_high": 4.967515901600328e-05,
+     "when_low": 0.00011042567567512624
+    },
+    {
+     "factor": "r_1w",
+     "share": 0.01863599145950255,
+     "when_high": -4.771854179715241e-05,
+     "when_low": 0.00012927697749512686
+    },
+    {
+     "factor": "mkt_vx",
+     "share": 0.016171519555638718,
+     "when_high": 0.00011566826788028351,
+     "when_low": -3.408290376658088e-05
+    },
+    {
+     "factor": "lo_1w",
+     "share": 0.011792441930322183,
+     "when_high": -7.667923002945958e-05,
+     "when_low": -6.966672048438947e-05
+    },
+    {
+     "factor": "hi_1w",
+     "share": 0.010686664397947472,
+     "when_high": -3.950612614142023e-05,
+     "when_low": 0.00011791256777991514
+    },
+    {
+     "factor": "lo_1M",
+     "share": 0.010632162312128315,
+     "when_high": -0.00029386156937288995,
+     "when_low": 1.743697867292963e-05
+    },
+    {
+     "factor": "vol_1d",
+     "share": 0.010331954722643458,
+     "when_high": -0.0001718406279522056,
+     "when_low": 3.225041615463475e-05
+    },
+    {
+     "factor": "fund",
+     "share": 0.010300641096071324,
+     "when_high": -3.6695408752800735e-06,
+     "when_low": 5.0440898271036646e-05
+    },
+    {
+     "factor": "oi_log",
+     "share": 0.008209507160621785,
+     "when_high": 4.498002640096832e-05,
+     "when_low": -2.3238649736646598e-06
+    }
+   ]
+  }
+ }
+}
