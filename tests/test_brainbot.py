@@ -49,3 +49,14 @@ def test_short_accounting_stop_and_funding(tmp_path, monkeypatch):
     assert np.isclose(r, (2 - 1.5) * (1 - BB.COST) / (1 + BB.COST) - 1 + 0.001)
     assert np.isclose(bot.s["cash"], 1000 + 40 * r)
     assert "عقل البيع اليومي" in bot.status()
+
+
+def test_get_reads_gzip(monkeypatch):
+    import gzip, io, json as js
+
+    class R(io.BytesIO):
+        headers = {"Content-Encoding": "gzip"}
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+    monkeypatch.setattr(BB.urllib.request, "urlopen", lambda req, timeout: R(gzip.compress(js.dumps([1, 2]).encode())))
+    assert BB.get("https://x") == [1, 2]
