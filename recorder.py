@@ -44,10 +44,16 @@ class WS:
             raise ConnectionError(head.split(b"\r\n")[0].decode(errors="replace"))
         self.wlock = threading.Lock()
 
-    def _exact(self, n):
+    def _exact(self, n, first=False):
+        """n bytes; a timeout may only interrupt before the first byte of a frame (never mid-frame)"""
         b = b""
         while len(b) < n:
-            c = self.s.recv(n - len(b))
+            try:
+                c = self.s.recv(n - len(b))
+            except socket.timeout:
+                if first and not b:
+                    raise
+                continue
             if not c:
                 raise ConnectionError("closed")
             b += c
@@ -74,7 +80,7 @@ class WS:
         """next text message (answers pings, raises on close)"""
         msg = b""
         while True:
-            b0, b1 = self._exact(2)
+            b0, b1 = self._exact(2, first=not msg)
             op, n = b0 & 0x0F, b1 & 0x7F
             if n == 126:
                 n = struct.unpack(">H", self._exact(2))[0]
@@ -129,7 +135,10 @@ def binance_liquidations():
             log("binance liquidations: connected")
             t0 = time.time()
             while time.time() - t0 < 23 * 3600:                  # Binance drops connections after 24 h
-                m = json.loads(ws.recv())
+                try:
+                    m = json.loads(ws.recv())
+                except socket.timeout:                           # a calm market: no liquidation for a while
+                    continue
                 o = m.get("o") or {}
                 if not o:
                     continue
@@ -149,6 +158,7 @@ def okx_liquidations():
         ws = None
         try:
             ws = WS("wss://ws.okx.com:8443/ws/v5/public", timeout=40)
+            ws.s.settimeout(5)                                   # wake up often enough to ping (OKX: 30 s)
             ws.send(json.dumps({"op": "subscribe", "args": [{"channel": "liquidation-orders", "instType": "SWAP"}]}))
             log("okx liquidations: connected")
             last_ping = time.time()
@@ -231,7 +241,6 @@ def ann_sources():
     return [
         ("okx", "https://www.okx.com/api/v5/support/announcements?annType=announcements-new-listings", okx),
         ("okx", "https://www.okx.com/api/v5/support/announcements?annType=announcements-delistings", okx),
-        ("okx", "https://www.okx.com/api/v5/support/announcements?annType=announcements-latest-announcements", okx),
         ("kucoin", "https://api.kucoin.com/api/v3/announcements?annType=new-listings&pageSize=20", kucoin),
         ("kucoin", "https://api.kucoin.com/api/v3/announcements?annType=delistings&pageSize=20", kucoin),
         ("bithumb", "https://api.bithumb.com/v1/notices?page=1", bithumb),
