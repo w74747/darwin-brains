@@ -43,7 +43,18 @@ def load():
     for name in sorted(MEM.existing("memory-features")):
         if name.startswith("feat_"):
             os.replace(fetch("memory-features", name, WORK), os.path.join(WORK, name))
-    parts = [pd.read_parquet(os.path.join(WORK, f)) for f in sorted(os.listdir(WORK)) if f.startswith("feat_")]
+    since = int(pd.Timestamp(os.environ.get("BRAIN_FROM", "2000-01-01")).value // 10**6)
+    keep_y = {f"y_{h}" for h in HZ}
+    parts = []
+    for f in sorted(os.listdir(WORK)):
+        if f.startswith("feat_"):
+            d = pd.read_parquet(os.path.join(WORK, f), filters=[("t", ">=", since)])
+            d = d.drop(columns=[c for c in d.columns if (c.startswith("y_") and c not in keep_y)
+                                or (DROP and c.startswith(DROP))])          # less memory
+            for c in d.columns:
+                if d[c].dtype == "float64":
+                    d[c] = d[c].astype("float32")
+            parts.append(d)
     df = pd.concat(parts, ignore_index=True)
     df["sym"] = df.sym.astype(str)
     return df
