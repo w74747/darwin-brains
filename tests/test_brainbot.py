@@ -60,3 +60,26 @@ def test_get_reads_gzip(monkeypatch):
         def __exit__(self, *a): pass
     monkeypatch.setattr(BB.urllib.request, "urlopen", lambda req, timeout: R(gzip.compress(js.dumps([1, 2]).encode())))
     assert BB.get("https://x") == [1, 2]
+
+
+def test_book_and_trades_journal_numbers(monkeypatch):
+    monkeypatch.setattr(BB, "FUT_PACE", lambda: None)
+    book = {"T": 1, "bids": [["99.9", "10"], ["99", "10"], ["90", "100"]], "asks": [["100.1", "5"], ["101.5", "5"], ["120", "1"]]}
+    now = 10 * 3_600_000
+    trades = [{"T": now - 1000 * i, "p": "10", "q": "1", "m": i % 2 == 0} for i in range(199)] + \
+             [{"T": now - 500, "p": "10", "q": "500", "m": False}]                       # one whale buy
+    calls = []
+
+    def fake(url, tries=4):
+        calls.append(url)
+        if "depth" in url:
+            return book
+        return trades if len(calls) == 1 else []
+    monkeypatch.setattr(BB, "get", fake)
+    b = BB.book_now("XUSDT")
+    assert np.isclose(b["b1"], 99.9 * 10 + 99 * 10) and np.isclose(b["a1"], 100.1 * 5)
+    assert np.isclose(b["a2"], 100.1 * 5 + 101.5 * 5) and b["full_depth"]
+    calls.clear()
+    monkeypatch.setattr(BB.time, "time", lambda: now / 1000)
+    w = BB.trades_now("XUSDT", hours=1)
+    assert w["trades"] == 200 and w["maxtrade"] == 5000 and w["whale_net"] > 0.7
