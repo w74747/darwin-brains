@@ -256,6 +256,52 @@ def high_since(perp, t0):
     return max((float(r[2]) for r in d), default=None) if d else None
 
 
+def book_now(perp):
+    """$ waiting within +-0.2/1/2/5% of the mid price (same levels as the archive's bookDepth)"""
+    FUT_PACE()
+    d = get(f"{FAPI}/fapi/v1/depth?symbol={perp}&limit=1000")
+    if not d or not d.get("bids") or not d.get("asks"):
+        return None
+    bids = np.array(d["bids"], float)
+    asks = np.array(d["asks"], float)
+    mid = (bids[0, 0] + asks[0, 0]) / 2
+    out = dict(t=int(d.get("T") or time.time() * 1000), mid=mid, spread=(asks[0, 0] - bids[0, 0]) / mid)
+    for pct, k in ((0.2, "02"), (1, "1"), (2, "2"), (5, "5")):
+        out[f"b{k}"] = float((bids[:, 0] * bids[:, 1])[bids[:, 0] >= mid * (1 - pct / 100)].sum())
+        out[f"a{k}"] = float((asks[:, 0] * asks[:, 1])[asks[:, 0] <= mid * (1 + pct / 100)].sum())
+    out["full_depth"] = bool(bids[-1, 0] < mid * 0.95 and asks[-1, 0] > mid * 1.05)   # 1000 levels reached 5%?
+    return out
+
+
+def trades_now(perp, hours=4, max_req=40):
+    """every trade of the last hours (aggTrades): taker buys, whale trades (top 0.5% by size), bursts"""
+    end = int(time.time() * 1000)
+    start = end - hours * 3_600_000
+    rows, cur, n = [], start, 0
+    while cur < end and n < max_req:
+        FUT_PACE()
+        d = get(f"{FAPI}/fapi/v1/aggTrades?symbol={perp}&startTime={cur}&endTime={min(cur + 3_599_000, end)}&limit=1000")
+        n += 1
+        if d is None:
+            return None
+        if not d:
+            cur += 3_600_000
+            continue
+        rows += [(int(x["T"]), float(x["p"]) * float(x["q"]), bool(x["m"])) for x in d]
+        cur = int(d[-1]["T"]) + 1 if len(d) == 1000 else min(cur + 3_600_000, end)
+    if not rows:
+        return None
+    t, usd, sell = (np.array(c) for c in zip(*rows))
+    thr = np.quantile(usd, 0.995)
+    big = usd >= thr
+    tot = usd.sum()
+    sec = pd.Series(usd).groupby(t // 1000).sum()
+    return dict(hours=hours, complete=bool(cur >= end), trades=len(usd), tot=float(tot),
+                fbuy=float(usd[~sell].sum() / tot), whale_thr=float(thr),
+                whale_net=float((usd[big & ~sell].sum() - usd[big & sell].sum()) / tot),
+                whale_share=float(usd[big].sum() / tot), max1s=float(sec.max()), maxtrade=float(usd.max()))
+
+
 # ------------------------------------------------------------------ the bot
 class Bot:
     def __init__(self, path=os.path.join(DIR, "state.json")):
@@ -411,8 +457,9 @@ class Bot:
         for c in model.names:
             if c not in df:
                 df[c] = np.nan
-        df = df[np.expm1(df.liq_1d.astype(float)) >= MIN_LIQ]
         df = df.assign(pred=model.predict(df[model.names].to_numpy(float)))
+        everything = df                                     # every coin's factors go to the journal
+        df = df[np.expm1(df.liq_1d.astype(float)) >= MIN_LIQ]
         shortable = df[df.oi_log.notna() & df.perp.notna()].sort_values("pred")
         self.note(f"{len(df)} coins scored by brain {version}, {len(shortable)} shortable")
         now = int(time.time() * 1000)
@@ -436,6 +483,32 @@ class Bot:
         self.s.setdefault("days", []).append(dict(T=T, equity=self.equity(), picks=picks, brain=version))
         self.note(f"day {pd.Timestamp(T, unit='ms').date()}: short {', '.join(picks) or 'nothing'}")
         self.save()
+        try:
+            self.journal(T, everything, shortable, version)
+        except Exception as e:
+            self.note(f"journal error {e!r}")
+
+    def journal(self, T, everything, shortable, version):
+        """keeps what the bot saw each day, to learn from later: every coin's factors and the brain's
+        prediction, the order book of every shortable perpetual, and whale / trade stats of the picks"""
+        day = str(pd.Timestamp(T, unit="ms").date())
+        d = os.path.join(DIR, "journal")
+        os.makedirs(d, exist_ok=True)
+        everything.assign(brain=version, picked=everything.sym.isin([p["sym"] for p in self.s["open"]])) \
+            .to_csv(os.path.join(d, f"{day}_factors.csv.gz"), index=False)
+        rows = []
+        for perp in shortable.perp.dropna().unique():
+            b = book_now(perp)
+            if b:
+                rows.append(dict(perp=perp, **b))
+        pd.DataFrame(rows).to_csv(os.path.join(d, f"{day}_book.csv.gz"), index=False)
+        tr = []
+        for p in self.s["open"]:
+            w = trades_now(p["perp"], hours=4)
+            if w:
+                tr.append(dict(perp=p["perp"], **w))
+        pd.DataFrame(tr).to_csv(os.path.join(d, f"{day}_picks_trades.csv"), index=False)
+        self.note(f"journal {day}: {len(everything)} coins, {len(rows)} order books, {len(tr)} picks' trades")
 
     def status(self):
         s = self.s
