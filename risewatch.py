@@ -191,6 +191,12 @@ class Watch:
                              low_24h=min(float(x[3]) for x in k) / r.close - 1))
             done.add((int(r.t), r.sym))
         self.append("outcomes.csv", rows)
+        for r in rows:                                     # the log keeps every result readable from outside
+            tag = "A+B" if r["rule_a"] and r["rule_b"] else "A" if r["rule_a"] else "B" if r["rule_b"] else \
+                "indicator" if r["indicator"] else "jump"
+            print(f"risewatch result {pd.Timestamp(r['t'], unit='ms'):%m-%d %H:%M} {r['sym']} [{tag}] "
+                  f"1h {r['ret_1h'] * 100:+.1f}% 4h {r['ret_4h'] * 100:+.1f}% 24h {r['ret_24h'] * 100:+.1f}% "
+                  f"high {r['high_24h'] * 100:+.1f}% low {r['low_24h'] * 100:+.1f}%", flush=True)
 
     def run(self):
         print("risewatch started (records signals only, no trading)", flush=True)
