@@ -91,6 +91,13 @@ Commands: `download | evolve [--final] | test | paper | auto | pod`.
   exam: 14 trees), predicted in pure numpy (`Trees`, tested equal to LightGBM). Features via scan/features.py
   from a 32-day 1-minute spot cache on the volume ($STATE/reports/brainbot/spot1m) + futures metrics/funding
   fetched 23:45 UTC + Binance announcements. State: $STATE/reports/brainbot/state.json; /status line.
+- `risewatch.py` (Railway, subprocess of `tournament`, RISEWATCH=0 disables): RECORDS ONLY, no trading. Every hour,
+  liquid spot coins that just jumped (>= 4% in 1h or >= 3% in 15m) are scored by the rise indicator
+  (brains/rise_1d.txt, LightGBM on such jumps, train 2022-01 -> 2024-12, early stop 2025H1, threshold = top 5% of
+  2025H1) with live factors (features.py + metrics/funding + 25 h of futures trades for whales/bursts). Rules A
+  (indicator + whales buying + up >= 4%) and B (indicator + whales buying + futures takers > 55%) were picked on
+  the exam (+2.1% / +2.7% per trade, 72 / 39 trades in 18 months) -> this live record is their honest test.
+  $STATE/reports/risewatch/signals.csv, outcomes.csv (1h/4h/24h returns after 0.2% costs, high/low in 24h).
 - Telegram (optional): `TELEGRAM_BOT_TOKEN`; first chat to send /start becomes owner (saved in
   reports/telegram_owner.json) or `TELEGRAM_CHAT_ID`. /status replies with the latest status.
 - Outputs in `$STATE_DIR`: brains/*.npy, reports/evo/log.csv, reports/test_last_6m.txt,

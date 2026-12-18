@@ -1043,6 +1043,14 @@ def recorder_status():
         return f"📼 المسجّل: {ex}"
 
 
+def risewatch_status():
+    try:
+        import risewatch
+        return risewatch.status()
+    except Exception as ex:
+        return f"📡 مراقب الصعود: {ex}"
+
+
 def brainbot_status():
     try:
         import brainbot
@@ -1064,8 +1072,11 @@ def cmd_tournament(a):
         time.sleep(600)
     tg("🏁 بدأت البطولة: كل عقل ناجح يتداول ورقياً على 12 عملة بـ 1,000$ وهمية. "
        "اللي ينزل 35% عن أعلى قمة له يموت، وكل أسبوع يموت الأخير.")
-    listbot = brainbot = recorder = None
+    listbot = brainbot = recorder = risewatch = None
     while True:
+        if os.environ.get("RISEWATCH", "1") != "0" and (risewatch is None or risewatch.poll() is not None):
+            risewatch = sp.Popen([sys.executable, "-u", os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                                 "risewatch.py")])  # rise signals, recorded only
         if os.environ.get("RECORDER", "1") != "0" and (recorder is None or recorder.poll() is not None):
             recorder = sp.Popen([sys.executable, "-u", os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                                                 "recorder.py")])  # liquidations + other exchanges' news
@@ -1098,7 +1109,7 @@ def cmd_tournament(a):
         if killed:
             json.dump(dead, open(dead_f, "w"))
             tg(f"⚔️ نهاية الأسبوع: {killed} مات لأنه آخر الترتيب.\n\n" + tour_text(*tour_board()))
-        STATUS["text"] = tour_text(rows, hold) + "\n\n" + listbot_status() + "\n\n" + brainbot_status() + "\n" + recorder_status()
+        STATUS["text"] = tour_text(rows, hold) + "\n\n" + listbot_status() + "\n\n" + brainbot_status() + "\n" + recorder_status() + "\n" + risewatch_status()
         local = datetime.now(ZoneInfo("Asia/Muscat"))
         day = local.strftime("%Y-%m-%d")
         if meta.get("last_report") != day and local.hour >= 20 and rows:
