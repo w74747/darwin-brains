@@ -1,0 +1,51 @@
+# Research: does the micro memory (whales, 1-second bursts, order book) help the brain?
+# Features with micro factors, then the same brain WITH and WITHOUT them on the same design/exam split.
+name: research
+on:
+  push:
+    branches: [claude/research]
+permissions:
+  contents: write
+env:
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  features:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q numpy pandas pyarrow
+      - run: python -u scan/features.py --shard ${{ matrix.shard }} --of 20
+  train:
+    needs: features
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [with_micro, without_micro]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q numpy pandas pyarrow lightgbm
+      - run: |
+          DROP=""; [ "${{ matrix.variant }}" = without_micro ] && DROP=fbuy_,whale_,burst_,maxtrade_,active_,fut_,book_
+          BRAIN_HZ=1h,4h,1d BRAIN_GUARD=0 BRAIN_DROP=$DROP BRAIN_OUT=out python -u scan/brain.py
+      - name: publish
+        if: always()
+        run: |
+          [ -f out/report.json ] || exit 0
+          mkdir -p /tmp/o && cp -r out /tmp/o/${{ matrix.variant }} && cd /tmp/o
+          git init -q -b research-${{ matrix.variant }}
+          git config user.name "darwin-brains research" && git config user.email "w74747@users.noreply.github.com"
+          git add . && git commit -q -m "research ${{ matrix.variant }} $(date -u +%F)"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" research-${{ matrix.variant }}
