@@ -86,20 +86,21 @@ def perp_rows(perp):
     tr_urls = [f"{VISION}/aggTrades/{perp}/{perp}-aggTrades-{d.date()}.zip" for d in days]
     bk_urls = [f"{VISION}/bookDepth/{perp}/{perp}-bookDepth-{d.date()}.zip" for d in days]
     parts_t, parts_b, thr = [], [], None
-    with ThreadPoolExecutor(12) as ex:
-        for raw_t, raw_b in zip(ex.map(MEM.get, tr_urls), ex.map(MEM.get, bk_urls)):
-            if raw_t:
-                try:
-                    r, thr = trades_hours(raw_t, thr)
-                    if r is not None:
-                        parts_t.append(r)
-                except Exception as e:
-                    print(f"  {perp} trades file error {e!r}", flush=True)
-            if raw_b:
-                try:
-                    parts_b.append(book_hours(raw_b))
-                except Exception as e:
-                    print(f"  {perp} book file error {e!r}", flush=True)
+    with ThreadPoolExecutor(8) as ex:
+        for i in range(0, len(days), 8):      # 8 days at a time: one map over all days would hold every file
+            for raw_t, raw_b in zip(ex.map(MEM.get, tr_urls[i:i + 8]), ex.map(MEM.get, bk_urls[i:i + 8])):
+                if raw_t:
+                    try:
+                        r, thr = trades_hours(raw_t, thr)
+                        if r is not None:
+                            parts_t.append(r)
+                    except Exception as e:
+                        print(f"  {perp} trades file error {e!r}", flush=True)
+                if raw_b:
+                    try:
+                        parts_b.append(book_hours(raw_b))
+                    except Exception as e:
+                        print(f"  {perp} book file error {e!r}", flush=True)
     if not parts_t and not parts_b:
         return None
     a = pd.concat(parts_t) if parts_t else pd.DataFrame()
