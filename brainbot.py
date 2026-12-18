@@ -14,7 +14,7 @@ Data: Binance public endpoints only (no keys, no orders). Spot 1-minute candles 
 cached on the volume; futures metrics (open interest, long/short ratios) and funding are fetched at 23:45.
 Command: python -u brainbot.py   (started by `evo.py tournament`; BRAINBOT=0 disables it)
 """
-import json, math, os, sys, time, threading, urllib.request, urllib.error
+import gzip, json, math, os, sys, time, threading, urllib.request, urllib.error
 from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 import pandas as pd
@@ -97,9 +97,13 @@ class Trees:
 def get(url, tries=4):
     for k in range(tries):
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "darwin-brains paper bot"})
+            req = urllib.request.Request(url, headers={"User-Agent": "darwin-brains paper bot",
+                                                       "Accept-Encoding": "gzip"})
             with urllib.request.urlopen(req, timeout=30) as r:
-                return json.loads(r.read())
+                raw = r.read()
+                if r.headers.get("Content-Encoding") == "gzip":      # ~8x smaller candle downloads
+                    raw = gzip.decompress(raw)
+                return json.loads(raw)
         except urllib.error.HTTPError as e:
             if e.code in (400, 404):
                 return None
@@ -372,7 +376,7 @@ class Bot:
             if born:
                 r = r.assign(age_d=np.float32((T - born) / DAY))
             return r.assign(perp=perp)
-        with ThreadPoolExecutor(4) as ex:
+        with ThreadPoolExecutor(16) as ex:
             for r in ex.map(one, syms):
                 if r is not None:
                     rows.append(r)
@@ -447,7 +451,7 @@ class Bot:
                     last_stop = now
                 if not os.listdir(CACHE) and nxt - now > 2 * 3_600_000:   # first start: warm the cache
                     self.note("filling the 1-minute cache")
-                    with ThreadPoolExecutor(4) as ex:
+                    with ThreadPoolExecutor(16) as ex:
                         list(ex.map(lambda s: update_spot(s, now // MIN * MIN), spot_symbols()))
                     self.note("cache ready")
             except Exception as e:
