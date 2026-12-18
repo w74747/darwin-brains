@@ -32,7 +32,8 @@ MAX_ROWS = int(os.environ.get("BRAIN_MAX_ROWS", "6000000"))
 COST_LONG, COST_SHORT = 0.001 + 0.0005, 0.0005 + 0.0005            # per side: fee + slippage
 H_MS = {k: v * 60_000 for k, v in TGT.items()}
 HZ = [h for h in os.environ.get("BRAIN_HZ", ",".join(TGT)).split(",") if h]   # horizons to train
-SAVE = os.environ.get("BRAIN_SAVE", "0") == "1"                     # keep the trained model (paper bot)
+SAVE = os.environ.get("BRAIN_SAVE", "0") == "1"
+FINAL = os.environ.get("BRAIN_FINAL", "0") == "1"                   # walk-forward: after a passed exam, learn ALL                     # keep the trained model (paper bot)
 GUARD = os.environ.get("BRAIN_GUARD", "1") == "1"
 
 
@@ -62,8 +63,12 @@ def market(df):
     return out
 
 
+DROP = tuple(x for x in os.environ.get("BRAIN_DROP", "").split(",") if x)   # factor prefixes left out
+
+
 def feature_cols(df):
-    return [c for c in df.columns if c not in ("t", "sym") and not c.startswith("y_")]
+    return [c for c in df.columns if c not in ("t", "sym") and not c.startswith("y_")
+            and not (DROP and c.startswith(DROP))]
 
 
 def ic(pred, y, t):
@@ -170,6 +175,22 @@ def main():
                       open(f"{OUT}/model_{hz}.json", "w"), indent=1)
             p_chk = m.predict(test[cols].head(2000), num_iteration=m.best_iteration)
             test.head(2000).assign(pred=p_chk).to_parquet(f"{OUT}/model_{hz}_check.parquet")
+        if FINAL:
+            ex = r["exam_trading"]["short_bottom"]
+            ok = bool(ex["mean"] is not None and ex["mean"] > 0
+                      and ex["mean"] > (r["exam_trading"]["monkeys_short"]["mean"] or 0))
+            info = dict(horizon=hz, cols=cols, exam_from=str(pd.Timestamp(SPLIT, unit="ms").date()),
+                        exam_short=ex, exam_monkeys=r["exam_trading"]["monkeys_short"], passed=ok,
+                        trained_until=str(pd.Timestamp(int(df.t.max()), unit="ms").date()), min_liq=MIN_LIQ)
+            if ok:                                                      # same recipe, now on every known row
+                allr = df[df[y].notna() & (df.t + H_MS[hz] <= int(df.t.max()))]
+                if len(allr) > MAX_ROWS:
+                    allr = allr.sample(MAX_ROWS, random_state=1)
+                fm = lgb.train(params, lgb.Dataset(allr[cols], allr[y].clip(lo_, hi_)), max(int(m.best_iteration), 10))
+                fm.save_model(f"{OUT}/live_{hz}.txt")
+                info["trees"] = int(fm.num_trees())
+            json.dump(info, open(f"{OUT}/live_{hz}.json", "w"), indent=1, default=float)
+            print("walk-forward", json.dumps({k: v for k, v in info.items() if k != "cols"}, default=float), flush=True)
         if GUARD and hz in ("1h", "4h", "1d"):                          # the guard brain for shorts
             jump = np.log(1.05) if hz != "1h" else np.log(1.03)
             gd = lgb.train(dict(objective="binary", learning_rate=0.05, num_leaves=63, min_data_in_leaf=500,
