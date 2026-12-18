@@ -66,3 +66,27 @@ def test_liquidation_file_and_status(tmp_path, monkeypatch):
     R.save_liq([(t, "okx", "BTC-USDT-SWAP", "BUY", 100.0, 5.0, None)])
     s = R.status()
     assert "تصفيات اليوم 2" in s
+
+
+def test_timeout_between_frames_is_harmless():
+    srv = socket.socket(); srv.bind(("127.0.0.1", 0)); srv.listen(1)
+    port = srv.getsockname()[1]
+    import time
+
+    def serve():
+        c, _ = srv.accept()
+        req = b""
+        while b"\r\n\r\n" not in req:
+            req += c.recv(1024)
+        c.sendall(b"HTTP/1.1 101 Switching Protocols\r\n\r\n")
+        f = frame(0x1, b"hello world")
+        c.sendall(f[:3]); time.sleep(0.6); c.sendall(f[3:])            # a pause in the middle of a frame
+        time.sleep(1); c.close()
+    threading.Thread(target=serve, daemon=True).start()
+    ws = R.WS(f"ws://127.0.0.1:{port}/", timeout=5)
+    ws.s.settimeout(0.2)
+    assert ws.recv() == "hello world"
+    try:
+        ws.recv()
+    except (socket.timeout, ConnectionError):
+        pass
