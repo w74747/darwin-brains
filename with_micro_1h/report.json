@@ -1,0 +1,220 @@
+{
+ "rows": 10736667,
+ "coins": 647,
+ "factors": [
+  "r_1m",
+  "r_5m",
+  "r_15m",
+  "r_1h",
+  "r_4h",
+  "r_1d",
+  "r_1w",
+  "r_1M",
+  "vol_1h",
+  "vol_1d",
+  "vol_1w",
+  "liq_1h",
+  "liq_1d",
+  "vx_5m_1d",
+  "vx_1h_1w",
+  "vx_1d_1M",
+  "nx_1h_1w",
+  "size_1h_1w",
+  "buy_5m",
+  "buy_1h",
+  "buy_1d",
+  "buy_chg",
+  "hi_1d",
+  "lo_1d",
+  "hi_1w",
+  "lo_1w",
+  "hi_1M",
+  "lo_1M",
+  "age_d",
+  "oi_log",
+  "oi_chg_1h",
+  "oi_chg_4h",
+  "oi_chg_1d",
+  "top_ls_acc",
+  "top_ls_pos",
+  "ls_acc",
+  "taker_ls",
+  "oi_vs_liq",
+  "fund",
+  "fund_3d",
+  "fbuy_1h",
+  "whale_net_1h",
+  "whale_share_1h",
+  "fbuy_4h",
+  "whale_net_4h",
+  "whale_share_4h",
+  "fbuy_1d",
+  "whale_net_1d",
+  "whale_share_1d",
+  "burst_1h",
+  "burst_1d",
+  "maxtrade_1d",
+  "active_1h",
+  "fut_liq_1d",
+  "book_imb_02",
+  "book_imb_1",
+  "book_imb_5",
+  "book_d1_log",
+  "book_pull_1h",
+  "book_chg_1d",
+  "book_ask_thin",
+  "book_vs_flow_1d",
+  "fut_vs_spot_1d",
+  "ev_new_listing_h",
+  "ev_new_listing_7d",
+  "ev_delisting_h",
+  "ev_delisting_7d",
+  "ev_news_h",
+  "ev_news_7d",
+  "ev_activities_h",
+  "ev_activities_7d",
+  "ev_airdrop_h",
+  "ev_airdrop_7d",
+  "btc_1h",
+  "btc_1d",
+  "btc_1w",
+  "breadth_1d",
+  "mkt_vx",
+  "mkt_r_1d",
+  "rel_1d"
+ ],
+ "design": "2023-01-01 -> 2025-07-01",
+ "exam": "2025-07-01 -> 2026-12-16",
+ "horizons": {
+  "1h": {
+   "trees": 26,
+   "train_rows": 5496679,
+   "ic_valid": [
+    0.04727941783236624,
+    4343
+   ],
+   "ic_exam": [
+    0.05783002101551685,
+    12792
+   ],
+   "exam_trading": {
+    "long_top": {
+     "n": 12792,
+     "mean": -0.0020544598810374737,
+     "median": -0.001971119549125433,
+     "win": 0.3940744215134459
+    },
+    "short_bottom": {
+     "n": 12792,
+     "mean": -0.00013465604570228606,
+     "median": 0.0009773650672286749,
+     "win": 0.526735459662289
+    },
+    "monkeys": {
+     "n": 12792,
+     "mean": -0.003214237280189991,
+     "median": -0.003157025668770075,
+     "win": 0.29424640400250157
+    },
+    "monkeys_short": {
+     "n": 12792,
+     "mean": -0.001960216788575053,
+     "median": -0.001961129019036889,
+     "win": 0.3719512195121951
+    }
+   },
+   "explain": [
+    {
+     "factor": "btc_1h",
+     "share": 0.15838672852698737,
+     "when_high": -4.900642608898952e-05,
+     "when_low": 0.00023683572655442306
+    },
+    {
+     "factor": "mkt_vx",
+     "share": 0.15581833307405696,
+     "when_high": 0.00011343745308464408,
+     "when_low": -3.755233857092535e-05
+    },
+    {
+     "factor": "btc_1w",
+     "share": 0.11996406204230134,
+     "when_high": 4.7775361937269546e-05,
+     "when_low": 3.7817969802742134e-05
+    },
+    {
+     "factor": "btc_1d",
+     "share": 0.11400001983234109,
+     "when_high": -5.3974655627804e-05,
+     "when_low": 3.2708304080653993e-06
+    },
+    {
+     "factor": "breadth_1d",
+     "share": 0.11129835476086256,
+     "when_high": 9.941136781925388e-07,
+     "when_low": 5.784800890542068e-05
+    },
+    {
+     "factor": "mkt_r_1d",
+     "share": 0.09877306372117527,
+     "when_high": -2.3530575750303973e-05,
+     "when_low": 0.00011893068490314993
+    },
+    {
+     "factor": "r_15m",
+     "share": 0.08353960442593196,
+     "when_high": -0.00037992176688392667,
+     "when_low": 0.00034497496063577574
+    },
+    {
+     "factor": "age_d",
+     "share": 0.02404185913984705,
+     "when_high": -0.00010444725896550434,
+     "when_low": -2.5581141307617574e-07
+    },
+    {
+     "factor": "r_4h",
+     "share": 0.023139646678675765,
+     "when_high": -6.140324703662501e-05,
+     "when_low": 0.00010802514276504036
+    },
+    {
+     "factor": "rel_1d",
+     "share": 0.019952438946110998,
+     "when_high": -0.00010619382312287367,
+     "when_low": 2.4435840260272933e-05
+    },
+    {
+     "factor": "vol_1h",
+     "share": 0.018548670535537225,
+     "when_high": -5.1731758160169136e-05,
+     "when_low": 1.233673456107706e-05
+    },
+    {
+     "factor": "r_1h",
+     "share": 0.01469871722903378,
+     "when_high": -3.8095760908246425e-05,
+     "when_low": 1.8713130079946528e-05
+    },
+    {
+     "factor": "lo_1d",
+     "share": 0.008436531384270479,
+     "when_high": -2.8920452394662727e-05,
+     "when_low": 6.8478387811675675e-06
+    },
+    {
+     "factor": "r_5m",
+     "share": 0.008013790710570418,
+     "when_high": -1.4811136239447578e-05,
+     "when_low": 4.9419773445786125e-05
+    },
+    {
+     "factor": "lo_1w",
+     "share": 0.006336442718002202,
+     "when_high": 4.305720472920065e-06,
+     "when_low": -9.730429625124517e-06
+    }
+   ]
+  }
+ }
+}
