@@ -133,6 +133,13 @@ SPOT_PACE, FUT_PACE = Pace(8), Pace(3)          # spot: weight 2/req vs 6000/min
 
 
 # ------------------------------------------------------------------ data
+def is_stock(s):
+    """Binance tokenized stocks (AAPLB, NVDAB, SOXLB ...): base ends in B and they lack the trading group
+    TRD_GRP_016 that every crypto pair has (checked 2026-12-20 on exchangeInfo). Crypto only: they are skipped."""
+    perms = {p for ps in s.get("permissionSets") or [] for p in ps} | set(s.get("permissions") or [])
+    return s["baseAsset"].endswith("B") and len(s["baseAsset"]) > 3 and "TRD_GRP_016" not in perms
+
+
 def spot_symbols():
     import pump
     info = get(f"{SPOT}/api/v3/exchangeInfo?permissions=SPOT") or {}
@@ -142,6 +149,8 @@ def spot_symbols():
             continue
         b = s["baseAsset"]
         if b in pump.STABLE or (len(b) > 4 and b.endswith(("UP", "DOWN", "BULL", "BEAR"))):
+            continue
+        if is_stock(s):
             continue
         out.append(s["symbol"])
     return sorted(out)

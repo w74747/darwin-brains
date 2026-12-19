@@ -83,3 +83,11 @@ def test_book_and_trades_journal_numbers(monkeypatch):
     monkeypatch.setattr(BB.time, "time", lambda: now / 1000)
     w = BB.trades_now("XUSDT", hours=1)
     assert w["trades"] == 200 and w["maxtrade"] == 5000 and w["whale_net"] > 0.7
+
+
+def test_tokenized_stocks_are_skipped():
+    crypto = {"baseAsset": "SHIB", "permissionSets": [["SPOT", "TRD_GRP_015", "TRD_GRP_016", "TRD_GRP_017"]]}
+    eden = {"baseAsset": "EDEN", "permissionSets": [["SPOT", "TRD_GRP_016", "TRD_GRP_017"]]}
+    stock = {"baseAsset": "SOXLB", "permissionSets": [["SPOT", "TRD_GRP_017", "TRD_GRP_018"]]}
+    arb = {"baseAsset": "ARB", "permissionSets": [["SPOT", "TRD_GRP_017"]]}       # 3 letters: never a stock token
+    assert not BB.is_stock(crypto) and not BB.is_stock(eden) and BB.is_stock(stock) and not BB.is_stock(arb)
