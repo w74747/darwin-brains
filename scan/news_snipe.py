@@ -32,14 +32,17 @@ def get_json(url):
 
 
 def bithumb():
-    out, page = [], 1
-    while page <= 300:
+    out, page, seen = [], 1, 0
+    while page <= 2000:
         d = get_json(f"https://api.bithumb.com/v1/notices?page={page}")
         if not d:
+            print("bithumb stopped at page", page, "notices seen", seen, flush=True)
             break
+        seen += len(d)
         for a in d:
             title = a.get("title") or ""
-            if "추가" not in title or "마켓" not in title:            # "KRW market addition"
+            cats = " ".join(a.get("categories") or [])
+            if "추가" not in title or ("마켓" not in title and "마켓" not in cats):     # "KRW market addition"
                 continue
             t = datetime.strptime(a["published_at"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=KST)
             for tk in re.findall(r"\(([A-Z0-9]{2,12})\)", title):
@@ -48,7 +51,8 @@ def bithumb():
         if oldest < "2022-01-01":
             break
         page += 1
-        time.sleep(0.5)
+        time.sleep(0.3)
+    print("bithumb notices seen", seen, "listings", len(out), flush=True)
     return out
 
 
@@ -63,7 +67,7 @@ def okx():
             title = a.get("title") or ""
             if "list" not in title.lower() or "delist" in title.lower():
                 continue
-            for tk in re.findall(r"\(([A-Z0-9]{2,12})\)", title):
+            for tk in re.findall(r"\blist ([A-Z0-9]{2,12})\b", title):          # "OKX to list MEGA (MegaETH) ..."
                 out.append(dict(exch="okx", t=int(a["pTime"]), ticker=tk, title=title))
         if min(int(a["pTime"]) for a in items) < 1_640_995_200_000:
             break
