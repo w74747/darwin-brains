@@ -118,11 +118,22 @@ def measure(ev, spot):
     px = lambda ms: p[min(np.searchsorted(t, t0 + ms), len(p) - 1)]   # first trade at or after t0 + ms
     base = p[i0]
     out = dict(ev, sym=sym, base=base)
-    for lag, k in ((5_000, "5s"), (30_000, "30s"), (60_000, "60s"), (300_000, "5m")):
+    for lag, k in ((1_000, "1s"), (2_000, "2s"), (3_000, "3s"), (5_000, "5s"), (30_000, "30s"), (60_000, "60s"),
+                   (300_000, "5m")):
         e = px(lag)
         out[f"entry_{k}"] = e / base - 1
-        for hold, hk in ((300_000, "5m"), (900_000, "15m"), (3_600_000, "1h"), (4 * 3_600_000, "4h")):
+        for hold, hk in ((60_000, "1m"), (300_000, "5m"), (900_000, "15m"), (3_600_000, "1h"), (4 * 3_600_000, "4h")):
             out[f"buy{k}_hold{hk}"] = px(lag + hold) / e - 1
+        a0 = np.searchsorted(t, t0 + lag)
+        a1 = np.searchsorted(t, t0 + lag + 3_600_000)
+        path = p[a0:a1] / e - 1
+        for tp, sl in ((0.05, 0.03), (0.10, 0.05), (0.20, 0.10), (0.50, 0.15)):
+            hs = np.flatnonzero(path <= -sl)
+            ht = np.flatnonzero(path >= tp)
+            x0 = hs[0] if len(hs) else 10**9
+            y0 = ht[0] if len(ht) else 10**9
+            r = -sl if x0 <= y0 and x0 < 10**9 else tp if y0 < 10**9 else (path[-1] if len(path) else 0.0)
+            out[f"buy{k}_tp{int(tp * 100)}_sl{int(sl * 100)}"] = r
     j = (t >= t0) & (t <= t0 + 3_600_000)
     out["max_1h"] = p[j].max() / base - 1 if j.any() else np.nan
     out["move_10s"] = px(10_000) / base - 1
