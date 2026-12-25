@@ -107,6 +107,15 @@ def coins(shard, of):
                        "t+30m": e.t_trigger + 30 * MIN, "t+60m": e.t_trigger + 60 * MIN}
             if e.t_rebound == e.t_rebound and e.t_rebound is not None:
                 entries["rebound"] = int(e.t_rebound)
+            # bottom confirmation per coin: down >= 25% from its 2 h high and already 5% / 10% off its low
+            i0, i1 = np.searchsorted(t, e.t_trigger - 30 * MIN), np.searchsorted(t, e.t_trigger + 6 * 60 * MIN)
+            for bounce in (0.05, 0.10):
+                for j in range(max(i0, 240), min(i1, len(t) - 2)):
+                    hi2 = h[j - 120:j + 1].max()
+                    lo = l[i0:j + 1].min()
+                    if l[j - 120:j + 1].min() <= hi2 * 0.75 and c[j] >= lo * (1 + bounce) and c[j] <= hi2 * 0.85:
+                        entries[f"bounce{int(bounce * 100)}"] = int(t[j])
+                        break
             for rule, te in entries.items():
                 i = np.searchsorted(t, te)                         # the minute we decide on
                 if i < 240 or i + 2 >= len(t) or t[i] - te > 5 * MIN:
@@ -115,7 +124,7 @@ def coins(shard, of):
                 if liq < 300_000:
                     continue
                 row = dict(sym=name[:-8], t_trigger=e.t_trigger, rule=rule, t=int(t[i]),
-                           drop_2h=c[i] / h[i - 120:i + 1].max() - 1, drop_15m=c[i] / c[i - 15] - 1,
+                           drop_2h=c[i] / h[i - 120:i + 1].max() - 1, low_2h=l[i - 120:i + 1].min() / h[i - 120:i + 1].max() - 1, drop_15m=c[i] / c[i - 15] - 1,
                            move_5m=c[i] / c[i - 5] - 1, liq_1d=float(np.log1p(liq)),
                            pre_24h=c[i - 60] / c[max(i - 60 - DAY, 0)] - 1)
                 row.update(outcome(o, h, l, c, i + 1))
