@@ -313,8 +313,49 @@ def status():
     return f"📼 المسجّل: تصفيات اليوم {n:,} (Binance ${usd / 1e6:,.1f} مليون) | إعلانات بورصات أخرى {max(na, 0):,}"
 
 
+def upbit_history():
+    """once: every Upbit trade announcement back to 2022 (Upbit refuses US servers, so this runs here), saved
+    to upbit_history.csv and written to the log (research: how fast do Upbit listings move Binance spot?)"""
+    done = os.path.join(DIR, "upbit_history.done")
+    if os.path.exists(done):
+        return
+    rows, page, stop = [], 1, 1_640_995_200_000                   # 2022-01-01
+    while page <= 400:
+        d = get_json(f"https://api-manager.upbit.com/api/v1/announcements?os=web&page={page}&per_page=20&category=trade")
+        items = ((d.get("data") or {}).get("notices") or (d.get("data") or {}).get("list") or []) if isinstance(d, dict) else []
+        if not items:
+            log(f"upbit-history stopped at page {page}: {d.get('_error') if isinstance(d, dict) else 'no items'}")
+            break
+        oldest = None
+        for a in items:
+            ts = a.get("listed_at") or a.get("first_listed_at") or a.get("created_at") or ""
+            rows.append((ts, str(a.get("id")), a.get("title") or ""))
+            log(f"upbit-history {ts} {a.get('id')} {a.get('title')}")
+            try:
+                oldest = pd_ts(ts)
+            except Exception:
+                pass
+        if oldest is not None and oldest < stop:
+            break
+        page += 1
+        time.sleep(1.5)
+    with open(os.path.join(DIR, "upbit_history.csv"), "w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["listed_at", "id", "title"])
+        w.writerows(rows)
+    open(done, "w").write(str(len(rows)))
+    log(f"upbit-history done: {len(rows)} announcements")
+
+
+def pd_ts(ts):
+    """'2024-05-01T10:00:00+09:00' -> ms since epoch (UTC)"""
+    from datetime import datetime
+    return int(datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp() * 1000)
+
+
 def main():
     os.makedirs(DIR, exist_ok=True)
+    threading.Thread(target=upbit_history, daemon=True).start()
     for f in (binance_liquidations, okx_liquidations, announcements):
         threading.Thread(target=f, daemon=True).start()
     while True:
