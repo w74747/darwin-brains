@@ -1,0 +1,45 @@
+# Sniping brain research: rise starts minute by minute (scan/snipe.py), then a brain that learns which
+# starts keep going (scan/snipe_train.py). Spot buys only. Results -> branch snipe-results. No secrets.
+name: snipe
+on:
+  push:
+    branches: [claude/snipe]
+permissions:
+  contents: write
+env:
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  starts:
+    if: ${{ !contains(github.event.head_commit.message, '[train-only]') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q numpy pandas pyarrow
+      - run: python -u scan/snipe.py --shard ${{ matrix.shard }} --of 20
+  train:
+    needs: starts
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q numpy pandas pyarrow lightgbm
+      - run: SNIPE_OUT=out python -u scan/snipe_train.py
+      - name: publish
+        if: always()
+        run: |
+          [ -f out/report.json ] || exit 0
+          cd out && git init -q -b snipe-results
+          git config user.name "darwin-brains research" && git config user.email "w74747@users.noreply.github.com"
+          git add . && git commit -q -m "snipe results $(date -u +%F)"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" snipe-results
