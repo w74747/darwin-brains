@@ -117,13 +117,25 @@ class Bot:
         print(f"upbitbot started (paper, Binance spot; Upbit feed every {POLL:.0f}s)", flush=True)
         first = not self.s["seen"]
         wait = POLL
+        hc, h0 = {"ok": 0, "429": 0, "other": 0}, time.time()
         while True:
             try:
                 d = R.get_json(FEED)
                 now = int(time.time() * 1000)
+                if time.time() - h0 >= 3600:
+                    print(f"upbitbot last hour: feed ok {hc['ok']}, refused 429 {hc['429']}, other errors {hc['other']}",
+                          flush=True)
+                    self.s["feed"] = dict(hc)
+                    hc, h0 = {"ok": 0, "429": 0, "other": 0}, time.time()
                 if isinstance(d, dict) and d.get("_error") == 429:
+                    hc["429"] += 1
                     wait = min(wait * 2, 60)
+                elif isinstance(d, dict) and "_error" in d:
+                    hc["other"] += 1
+                    if hc["other"] <= 3:
+                        print(f"upbitbot feed error {d['_error']}", flush=True)
                 else:
+                    hc["ok"] += 1
                     wait = POLL
                     items = ((d.get("data") or {}).get("notices") or (d.get("data") or {}).get("list") or []) \
                         if isinstance(d, dict) else []
@@ -148,6 +160,9 @@ class Bot:
         line = f"🇰🇷 قناص إدراجات Upbit (ورقي، فوري): الرصيد ${eq:,.2f} | صفقات {len(cl)}"
         if cl:
             line += f"، رابحة {sum(1 for c in cl if c['ret'] > 0)}"
+        f = self.s.get("feed")
+        if f:
+            line += f" | آخر ساعة: قراءات ناجحة {f['ok']}، مرفوضة {f['429'] + f['other']}"
         return line
 
 
