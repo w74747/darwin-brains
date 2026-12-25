@@ -1,0 +1,19 @@
+# Research: news sniping (scan/news_snipe.py) - Bithumb / OKX / Upbit listing news vs Binance spot. No secrets.
+name: news
+on:
+  push:
+    branches: [claude/news]
+permissions:
+  contents: write
+env:
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  news:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q numpy pandas pyarrow
+      - run: python -u scan/news_snipe.py
