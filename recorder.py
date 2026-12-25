@@ -316,14 +316,21 @@ def status():
 def upbit_history():
     """once: every Upbit trade announcement back to 2022 (Upbit refuses US servers, so this runs here), saved
     to upbit_history.csv and written to the log (research: how fast do Upbit listings move Binance spot?)"""
-    done = os.path.join(DIR, "upbit_history.done")
+    done = os.path.join(DIR, "upbit_history_v2.done")              # v1 stopped at page 2 on HTTP 429
     if os.path.exists(done):
         return
     rows, page, stop = [], 1, 1_640_995_200_000                   # 2022-01-01
     while page <= 400:
-        d = get_json(f"https://api-manager.upbit.com/api/v1/announcements?os=web&page={page}&per_page=20&category=trade")
+        for wait in (0, 30, 90, 300, 900):                         # Upbit answers 429 when asked too often
+            time.sleep(wait)
+            d = get_json(f"https://api-manager.upbit.com/api/v1/announcements?os=web&page={page}&per_page=20&category=trade")
+            if not (isinstance(d, dict) and d.get("_error") == 429):
+                break
         items = ((d.get("data") or {}).get("notices") or (d.get("data") or {}).get("list") or []) if isinstance(d, dict) else []
         if not items:
+            if isinstance(d, dict) and d.get("_error"):
+                log(f"upbit-history paused at page {page}: {d.get('_error')} (will retry after a restart)")
+                return
             log(f"upbit-history stopped at page {page}: {d.get('_error') if isinstance(d, dict) else 'no items'}")
             break
         oldest = None
@@ -338,7 +345,7 @@ def upbit_history():
         if oldest is not None and oldest < stop:
             break
         page += 1
-        time.sleep(1.5)
+        time.sleep(6)
     with open(os.path.join(DIR, "upbit_history.csv"), "w", newline="") as fh:
         w = csv.writer(fh)
         w.writerow(["listed_at", "id", "title"])
