@@ -77,18 +77,16 @@ def okx():
 
 
 def upbit():
-    p = os.path.join(os.path.dirname(__file__), "data", "upbit_history.csv")
-    if not os.path.exists(p):
-        return []
-    d = pd.read_csv(p)
+    """from scan/data/upbit_listings.txt (the Railway recorder log, see that file)"""
+    p = os.path.join(os.path.dirname(__file__), "data", "upbit_listings.txt")
     out = []
-    for r in d.itertuples():
-        title = str(r.title)
-        if not ("신규 거래지원" in title or "디지털 자산 추가" in title) or "종료" in title:   # new listing, not a delisting
+    for line in open(p):
+        if line.startswith("#") or not line.strip():
             continue
-        t = int(datetime.fromisoformat(str(r.listed_at).replace("Z", "+00:00")).timestamp() * 1000)
-        for tk in re.findall(r"\(([A-Z0-9]{2,12})\)", str(r.title)):
-            out.append(dict(exch="upbit", t=t, ticker=tk, title=r.title))
+        ts, tickers, u = line.strip().split("|")
+        t = int(datetime.fromisoformat(ts).timestamp() * 1000)
+        for tk in tickers.split(","):
+            out.append(dict(exch="upbit", t=t, ticker=tk, title=f"updated={u}"))
     return out
 
 
@@ -133,7 +131,7 @@ def measure(ev, spot):
 
 def main():
     os.makedirs(MEM.WORK, exist_ok=True)
-    evs = bithumb() + okx() + upbit()
+    evs = upbit() + (bithumb() + okx() if os.environ.get("NEWS_ALL") else [])
     print({e: sum(1 for x in evs if x["exch"] == e) for e in ("bithumb", "okx", "upbit")}, flush=True)
     import pump
     spot = set(pump.symbols())                                     # every USDT spot pair, delisted ones too
