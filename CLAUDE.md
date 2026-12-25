@@ -98,6 +98,12 @@ Commands: `download | evolve [--final] | test | paper | auto | pod`.
   (indicator + whales buying + up >= 4%) and B (indicator + whales buying + futures takers > 55%) were picked on
   the exam (+2.1% / +2.7% per trade, 72 / 39 trades in 18 months) -> this live record is their honest test.
   $STATE/reports/risewatch/signals.csv, outcomes.csv (1h/4h/24h returns after 0.2% costs, high/low in 24h).
+- `crashbot.py` (Railway, subprocess of `tournament`, CRASHBOT=0 disables): PAPER, spot, no leverage. One Binance
+  websocket (!miniTicker@arr) -> 1-minute bars of every USDT pair. Market crash trigger = median of 42 index coins
+  down >= 6% in 60 min (opens a 6 h window). In the window a liquid coin (>= $300k/24h) that fell >= 25% within 2 h
+  and is >= 5% off its low (still <= 85% of its 2 h high) is bought: 10% of the account, max 5 open, sold after 1 h,
+  0.3% costs. Research scan/crash.py: +6.4% median / 88% wins per trade 2022 -> 2025H1, +1.9% / 67% in the exam
+  without 2025-10-10 (that crash: +26% median). Every signal logged: $STATE/reports/crashbot/signals.csv.
 - Telegram (optional): `TELEGRAM_BOT_TOKEN`; first chat to send /start becomes owner (saved in
   reports/telegram_owner.json) or `TELEGRAM_CHAT_ID`. /status replies with the latest status.
 - Outputs in `$STATE_DIR`: brains/*.npy, reports/evo/log.csv, reports/test_last_6m.txt,
