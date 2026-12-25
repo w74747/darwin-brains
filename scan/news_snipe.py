@@ -83,7 +83,8 @@ def upbit():
     d = pd.read_csv(p)
     out = []
     for r in d.itertuples():
-        if "추가" not in str(r.title) and "listing" not in str(r.title).lower():
+        title = str(r.title)
+        if not ("신규 거래지원" in title or "디지털 자산 추가" in title) or "종료" in title:   # new listing, not a delisting
             continue
         t = int(datetime.fromisoformat(str(r.listed_at).replace("Z", "+00:00")).timestamp() * 1000)
         for tk in re.findall(r"\(([A-Z0-9]{2,12})\)", str(r.title)):
