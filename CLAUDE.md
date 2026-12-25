@@ -104,6 +104,12 @@ Commands: `download | evolve [--final] | test | paper | auto | pod`.
   and is >= 5% off its low (still <= 85% of its 2 h high) is bought: 10% of the account, max 5 open, sold after 1 h,
   0.3% costs. Research scan/crash.py: +6.4% median / 88% wins per trade 2022 -> 2025H1, +1.9% / 67% in the exam
   without 2025-10-10 (that crash: +26% median). Every signal logged: $STATE/reports/crashbot/signals.csv.
+- `upbitbot.py` (Railway, subprocess of `tournament`, UPBITBOT=0 disables): PAPER, Binance spot. Polls Upbit's
+  announcement feed every 3 s (backs off on 429); a new listing of a coin with a <TICKER>USDT Binance pair -> logs our
+  delay + the move already made, paper-buys 10% of $1,000, TP +20% / SL -10% / sold after 1 h, 0.3% costs.
+  Research (scan/news_snipe.py on branch claude/news, 131 clean Upbit listings 2022-2026): buy 1 s after the
+  announcement +5.5% / +9.7% median after 1 min (design / exam); after 2 s most of the move is gone, after 5 s none.
+  Speed decides everything: $STATE/reports/upbitbot/listings.csv records the delay we really get.
 - Telegram (optional): `TELEGRAM_BOT_TOKEN`; first chat to send /start becomes owner (saved in
   reports/telegram_owner.json) or `TELEGRAM_CHAT_ID`. /status replies with the latest status.
 - Outputs in `$STATE_DIR`: brains/*.npy, reports/evo/log.csv, reports/test_last_6m.txt,

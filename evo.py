@@ -1043,6 +1043,14 @@ def recorder_status():
         return f"📼 المسجّل: {ex}"
 
 
+def upbitbot_status():
+    try:
+        import upbitbot
+        return upbitbot.Bot(os.path.join(REPORTS, "upbitbot", "state.json")).status()
+    except Exception as e:
+        return f"upbitbot: {e!r}"[:120]
+
+
 def crashbot_status():
     try:
         import crashbot
@@ -1080,8 +1088,11 @@ def cmd_tournament(a):
         time.sleep(600)
     tg("🏁 بدأت البطولة: كل عقل ناجح يتداول ورقياً على 12 عملة بـ 1,000$ وهمية. "
        "اللي ينزل 35% عن أعلى قمة له يموت، وكل أسبوع يموت الأخير.")
-    listbot = brainbot = recorder = risewatch = crashbot = None
+    listbot = brainbot = recorder = risewatch = crashbot = upbitbot = None
     while True:
+        if os.environ.get("UPBITBOT", "1") != "0" and (upbitbot is None or upbitbot.poll() is not None):
+            upbitbot = sp.Popen([sys.executable, "-u", os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                                "upbitbot.py")])  # Upbit-listing sniper (paper, spot)
         if os.environ.get("CRASHBOT", "1") != "0" and (crashbot is None or crashbot.poll() is not None):
             crashbot = sp.Popen([sys.executable, "-u", os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                                                 "crashbot.py")])  # crash-bounce paper bot (spot)
@@ -1120,7 +1131,7 @@ def cmd_tournament(a):
         if killed:
             json.dump(dead, open(dead_f, "w"))
             tg(f"⚔️ نهاية الأسبوع: {killed} مات لأنه آخر الترتيب.\n\n" + tour_text(*tour_board()))
-        STATUS["text"] = tour_text(rows, hold) + "\n\n" + listbot_status() + "\n\n" + brainbot_status() + "\n" + recorder_status() + "\n" + risewatch_status() + "\n" + crashbot_status()
+        STATUS["text"] = tour_text(rows, hold) + "\n\n" + listbot_status() + "\n\n" + brainbot_status() + "\n" + recorder_status() + "\n" + risewatch_status() + "\n" + crashbot_status() + "\n" + upbitbot_status()
         local = datetime.now(ZoneInfo("Asia/Muscat"))
         day = local.strftime("%Y-%m-%d")
         if meta.get("last_report") != day and local.hour >= 20 and rows:
