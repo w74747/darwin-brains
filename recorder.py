@@ -131,7 +131,7 @@ def binance_liquidations():
     while True:
         ws = None
         try:
-            ws = WS("wss://fstream.binance.com/ws/!forceOrder@arr")
+            ws = WS("wss://fstream.binance.com/market/ws/!forceOrder@arr")
             log("binance liquidations: connected")
             t0 = time.time()
             while time.time() - t0 < 23 * 3600:                  # Binance drops connections after 24 h
