@@ -91,3 +91,11 @@ def test_tokenized_stocks_are_skipped():
     stock = {"baseAsset": "SOXLB", "permissionSets": [["SPOT", "TRD_GRP_017", "TRD_GRP_018"]]}
     arb = {"baseAsset": "ARB", "permissionSets": [["SPOT", "TRD_GRP_017"]]}       # 3 letters: never a stock token
     assert not BB.is_stock(crypto) and not BB.is_stock(eden) and BB.is_stock(stock) and not BB.is_stock(arb)
+
+
+def test_equity_counts_open_stakes():
+    import brainbot as BB
+    b = BB.Bot.__new__(BB.Bot)
+    b.s = dict(cash=800.0, open=[dict(perp="XUSDT", entry=10.0, stake=200.0)], closed=[])
+    assert abs(b.equity() - 1000.0) < 1e-9                       # unchanged price: nothing lost
+    assert abs(b.equity({"XUSDT": 9.0}) - 1020.0) < 1e-9         # short gains 10% of 200

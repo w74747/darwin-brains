@@ -338,7 +338,7 @@ class Bot:
         eq = self.s["cash"]
         for p in self.s["open"]:
             px = (prices or {}).get(p["perp"]) or p["entry"]
-            eq += p["stake"] * (1 - px / p["entry"])
+            eq += p["stake"] * (2 - px / p["entry"])             # the stake (taken from cash) + the short's P&L
         return eq
 
     def close(self, p, px, t, why):
